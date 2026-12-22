@@ -1,0 +1,12 @@
+{
+  "name": "la-chat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A self-hosted, local-first social networking app",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

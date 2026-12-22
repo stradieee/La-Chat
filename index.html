@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090c0b">
+    <meta name="description" content="La Chat — your people, your place.">
+    <link rel="icon" href="data:,">
+    <title>La Chat — your people, your place</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div id="loading" class="loading-screen" aria-label="La Chat loading">
+      <div class="loading-orbit orbit-one"></div>
+      <div class="loading-orbit orbit-two"></div>
+      <button class="loading-mark" id="loading-mark" aria-label="Rotate La Chat logo">
+        <span class="mark-symbol">la<span>·</span></span>
+        <span class="mark-word">CHAT</span>
+      </button>
+      <div class="loading-caption"><span class="pulse-dot"></span> A little world of your own</div>
+      <div class="loading-progress"><i></i></div>
+      <div class="loading-foot">ROTATE THE MARK · CLICK TO INTERACT</div>
+    </div>
+    <div id="app" class="app hidden"></div>
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+    <div id="modal-root"></div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

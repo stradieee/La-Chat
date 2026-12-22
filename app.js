@@ -1,0 +1,717 @@
+const app = document.querySelector("#app");
+const modalRoot = document.querySelector("#modal-root");
+const toastStack = document.querySelector("#toast-stack");
+const state = {
+  token: sessionStorage.getItem("la-chat-token") || "",
+  user: null,
+  users: [],
+  posts: [],
+  stories: [],
+  instants: [],
+  page: "home",
+  profileId: null,
+  chatId: null,
+  chatTimer: null,
+  signalTimer: null,
+  peer: null,
+  callId: null,
+  callType: "audio",
+  localStream: null,
+  remoteAudio: null,
+  assistantOpen: false,
+  signalWarning: false,
+  assistantMessages: [{ mine: false, text: "Hey! I’m SH, your local La Chat helper. Ask me how to use something here." }],
+};
+const themes = [
+  { id: "dark", name: "Dark", note: "The original green & red", colors: ["#090c0b", "#111614", "#55e5a1", "#ff5b67"] },
+  { id: "light", name: "Light", note: "Airy and easy on the eyes", colors: ["#f4f6f4", "#ffffff", "#178857", "#d83f4b"] },
+  { id: "bubble", name: "Bubble", note: "Playful violet & rose", colors: ["#11101b", "#1b1927", "#b892ff", "#ff87b1"] },
+  { id: "slick", name: "Slick", note: "Cool blue & coral", colors: ["#0b1018", "#111a25", "#63c8ff", "#ff806c"] },
+];
+
+function esc(value = "") {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+function initials(name = "?") {
+  return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase();
+}
+function avatar(user, extra = "") {
+  if (!user) return `<div class="avatar ${extra}">?</div>`;
+  return user.avatar
+    ? `<img class="avatar ${extra}" src="${user.avatar}" alt="${esc(user.name)}">`
+    : `<div class="avatar ${extra}" aria-label="${esc(user.name)}">${esc(initials(user.name))}</div>`;
+}
+function timeAgo(time) {
+  const mins = Math.max(0, Math.floor((Date.now() - time) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}h ago`;
+  return `${Math.floor(mins / 1440)}d ago`;
+}
+function person(id) { return state.users.find((item) => item.id === id) || (state.user?.id === id ? state.user : null); }
+function toast(message, kind = "") {
+  const node = document.createElement("div");
+  node.className = `toast ${kind}`;
+  node.textContent = message;
+  toastStack.append(node);
+  setTimeout(() => node.remove(), 3400);
+}
+async function request(path, options = {}) {
+  const headers = { ...(options.body ? { "Content-Type": "application/json" } : {}), ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}), ...options.headers };
+  const response = await fetch(path, { ...options, headers });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401 && state.token) logout(false);
+    throw new Error(result.error || `Request failed (${response.status})`);
+  }
+  return result;
+}
+function postJSON(path, data) { return request(path, { method: "POST", body: JSON.stringify(data) }); }
+function themeClass(theme) {
+  document.body.classList.remove("theme-light", "theme-bubble", "theme-slick");
+  if (theme && theme !== "dark") document.body.classList.add(`theme-${theme}`);
+  const colors = state.user?.colors;
+  if (colors) {
+    document.documentElement.style.setProperty("--green", colors.green);
+    document.documentElement.style.setProperty("--red", colors.red);
+  } else {
+    document.documentElement.style.removeProperty("--green");
+    document.documentElement.style.removeProperty("--red");
+  }
+}
+function closeModal() { modalRoot.innerHTML = ""; }
+function showModal(title, content, options = {}) {
+  modalRoot.innerHTML = `<div class="modal-backdrop" data-action="backdrop"><section class="modal ${options.wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="modal-title-row"><div class="modal-title">${esc(title)}</div><button class="modal-close" data-action="close-modal" aria-label="Close">✕</button></div>${content}</section></div>`;
+}
+function authScreen(view = "login", code = null, email = "") {
+  app.classList.remove("hidden");
+  state.authView = view;
+  const signup = view === "signup";
+  const verify = view === "verify";
+  const reset = view === "reset" || view === "reset-code";
+  const resetCode = view === "reset-code";
+  const forgot = view === "forgot";
+  const heading = signup ? "Create your account" : verify ? "One more step" : resetCode ? "Choose a new password" : forgot ? "Reset your password" : view === "reset" ? "Check your inbox" : "Welcome back";
+  const subtitle = signup ? "Make a space for your people." : verify ? "Enter the one-time code to finish signing in." : reset || forgot ? "We'll help you get back into your account." : "Your people, your place. Sign in to pick up where you left off.";
+  let form = "";
+  if (signup) form = `<label><span class="field-label">Your name</span><input name="name" class="field" placeholder="How should we call you?" required minlength="2" maxlength="50" autocomplete="name"></label>
+    <label><span class="field-label">Email address</span><input name="email" type="email" class="field" placeholder="you@example.com" required autocomplete="email"></label>
+    <label><span class="field-label">Password</span><input name="password" type="password" class="field" placeholder="At least 8 characters" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+    <button class="button" type="submit">Create account <span>↗</span></button>`;
+  else if (verify) form = `<div class="code-hint">A local sign-in code was created for <strong>${esc(email)}</strong>. In this demo it appears here instead of being emailed.</div>
+    <div class="code-display">${esc(code || "------")}</div>
+    <label><span class="field-label">6-character code</span><input name="code" class="field" placeholder="ABC123" required minlength="6" maxlength="6" autocomplete="one-time-code"></label>
+    <button class="button" type="submit">Verify &amp; sign in <span>↗</span></button>`;
+  else if (forgot) form = `<label><span class="field-label">Email address</span><input name="email" type="email" class="field" placeholder="you@example.com" required autocomplete="email"></label>
+    <button class="button" type="submit">Send reset code <span>↗</span></button>`;
+  else if (view === "reset") form = `<div class="code-hint">Your password-reset code for <strong>${esc(email)}</strong> is shown below. It expires in 5 minutes.</div>
+    <div class="code-display">${esc(code || "------")}</div>
+    <label><span class="field-label">6-character code</span><input name="code" class="field" placeholder="ABC123" required minlength="6" maxlength="6"></label>
+    <button class="button" type="submit">Continue <span>↗</span></button>`;
+  else if (resetCode) form = `<label><span class="field-label">New password</span><input name="password" type="password" class="field" placeholder="At least 8 characters" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+    <button class="button" type="submit">Update password <span>↗</span></button>`;
+  else form = `<label><span class="field-label">Email address</span><input name="email" type="email" class="field" placeholder="you@example.com" required autocomplete="email"></label>
+    <label><span class="field-label">Password</span><input name="password" type="password" class="field" placeholder="Your password" required autocomplete="current-password"></label>
+    <button class="button" type="submit">Continue with email <span>↗</span></button>`;
+
+  app.innerHTML = `<div class="auth-wrap"><section class="auth-art"><div class="auth-logo">la<b>·</b></div><div class="figure" id="auth-figure"><div class="figure-head"></div><div class="figure-body"></div></div><p>Your people, your place.</p></section>
+    <section class="auth-panel"><div class="brand"><div class="brand-icon">la</div><div class="brand-name">La Chat<span class="brand-tag">A little world of your own</span></div></div>
+    <h1>${heading}</h1><p class="auth-subtitle">${subtitle}</p>
+    ${!verify && !reset && !resetCode && !forgot ? `<div class="auth-tabs"><button class="auth-tab ${!signup ? "active" : ""}" data-action="auth-tab" data-view="login">Log in</button><button class="auth-tab ${signup ? "active" : ""}" data-action="auth-tab" data-view="signup">Sign up</button></div>` : ""}
+    <form id="auth-form" class="form-stack">${form}<div class="auth-error" role="status"></div></form>
+    <div class="auth-footer">${!signup && !verify && !reset && !resetCode && !forgot ? `<button data-action="forgot">Forgot password?</button>` : ""}
+    ${verify ? `<button data-action="back-login">Use another account</button>` : ""}
+    ${(reset || resetCode) ? `<button data-action="back-login">Back to login</button>` : ""}
+    ${forgot ? `<button data-action="back-login">Back to login</button>` : ""}
+    ${signup ? `By signing up, you agree to keep this a kind place.` : ""}</div></section></div>`;
+  themeClass("dark");
+}
+
+async function refreshData() {
+  const [me, users, posts, stories, instants] = await Promise.all([
+    request("/api/me"), request("/api/users"), request("/api/posts"),
+    request("/api/stories"), request("/api/instants"),
+  ]);
+  state.user = me;
+  state.users = users;
+  state.posts = posts;
+  state.stories = stories;
+  state.instants = instants;
+}
+function setPage(page) {
+  state.page = page;
+  renderApp();
+}
+function header(pageTitle, subtitle) {
+  return `<header class="topbar"><div><div class="page-heading">${pageTitle}</div><div class="page-subheading">${subtitle}</div></div>
+    <div class="top-actions"><label class="search-box"><span>⌕</span><input id="search-input" placeholder="Search people" aria-label="Search people"></label><button class="icon-button" data-action="open-chat" title="Messages">✉</button><button class="button" data-action="new-post">＋ <span>Post</span></button></div></header>`;
+}
+function shell(pageTitle, subtitle, content) {
+  return `<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-icon">la</div><div class="brand-name">La Chat<span class="brand-tag">Your people, your place</span></div></div>
+    <nav class="nav-list" aria-label="Main navigation">
+      ${[["home", "⌂", "Home"], ["instants", "▣", "Instants"], ["messages", "✉", "Messages"], ["profile", "◉", "My profile"]].map(([id, icon, label]) => `<button class="nav-item ${state.page === id ? "active" : ""}" data-action="navigate" data-page="${id}"><span class="nav-icon">${icon}</span>${label}</button>`).join("")}
+    </nav><div class="sidebar-spacer"></div><div class="side-note"><strong>Made for your circle.</strong>Share a moment, start a conversation, and make this space yours.</div>
+    <div class="sidebar-user" data-action="navigate" data-page="profile">${avatar(state.user)}<div><div class="user-name">${esc(state.user.name)}</div><div class="user-handle">${esc(state.user.email)}</div></div><span class="more">···</span></div>
+  </aside><main class="main">${header(pageTitle, subtitle)}<div class="content-column">${content}</div></main>
+  <aside class="rightbar"><section class="right-section"><div class="right-heading">Your little world <span class="online-dot"></span></div><div class="figure-card" id="mascot-card"><div class="figure-glow"></div><div class="figure" id="mascot"><div class="figure-head"></div><div class="figure-body"></div></div><div class="figure-label">Moss says hello</div></div></section>
+    <section class="right-section"><div class="right-heading">People to know <button class="muted-link" data-action="refresh">Refresh</button></div><div id="suggestions">${suggestionsHTML()}</div></section>
+    <div class="footer-note">La Chat runs on this device. Your data stays in its local store.<br>Be kind. Keep it cozy. ✳</div>
+  </aside></div><button class="assistant-fab" data-action="assistant-toggle" title="Chat with SH">SH</button>${state.assistantOpen ? assistantPanel() : ""}`;
+}
+function suggestionsHTML(query = "") {
+  const normalized = query.toLowerCase();
+  const people = state.users.filter((user) => user.id !== state.user.id && (!normalized || user.name.toLowerCase().includes(normalized) || user.email.toLowerCase().includes(normalized))).slice(0, 6);
+  if (!people.length) return `<div class="empty-state" style="padding:12px 0">No other people yet. Invite someone to sign up on this server.</div>`;
+  return people.map((user) => `<div class="suggestion">${avatar(user)}<div class="suggestion-info"><div class="suggestion-name">${esc(user.name)}</div><div class="suggestion-handle">${esc(user.email)}</div></div><button class="mini-button" data-action="view-profile" data-id="${user.id}">View</button></div>`).join("");
+}
+function storyStrip() {
+  const items = state.stories;
+  const userIds = [...new Set(items.map((item) => item.userId))];
+  return `<section class="stories-section"><div class="section-title-row"><div class="section-title">Stories <span style="color:var(--muted);font-weight:500">· disappear in 24h</span></div><button class="muted-link" data-action="add-story">+ Share</button></div><div class="story-strip">
+    <button class="story" data-action="add-story"><div class="story-ring story-add">${avatar(state.user)}</div><span class="story-name">Your story</span></button>
+    ${userIds.filter((id) => id !== state.user.id).map((id) => {
+      const owner = person(id); if (!owner) return "";
+      return `<button class="story" data-action="view-story" data-id="${id}"><div class="story-ring">${avatar(owner)}</div><span class="story-name">${esc(owner.name)}</span></button>`;
+    }).join("")}
+    ${userIds.includes(state.user.id) ? `<button class="story" data-action="view-story" data-id="${state.user.id}"><div class="story-ring">${avatar(state.user)}</div><span class="story-name">Your story</span></button>` : ""}
+  </div></section>`;
+}
+function postCard(post) {
+  const owner = person(post.userId) || { name: "Someone", id: post.userId };
+  const liked = post.likes.includes(state.user.id);
+  const reposted = post.reposts.includes(state.user.id);
+  return `<article class="card post" id="post-${post.id}" data-post="${post.id}"><div class="post-header">${avatar(owner)}<div><div class="post-author">${esc(owner.name)}</div><div class="post-time">${timeAgo(post.createdAt)}</div></div><button class="post-menu" data-action="view-profile" data-id="${owner.id}" aria-label="View profile">···</button></div>
+    ${post.text ? `<div class="post-text">${esc(post.text)}</div>` : ""}${post.image ? `<img class="post-image" src="${post.image}" alt="Image shared by ${esc(owner.name)}" loading="lazy">` : ""}
+    <div class="post-meta"><span>${post.likes.length ? `♥ ${post.likes.length} ${post.likes.length === 1 ? "like" : "likes"}` : "Be the first to like this"}${post.comments.length ? ` · ${post.comments.length} comments` : ""}</span><span>${post.reposts.length ? `${post.reposts.length} reposts` : ""}${post.shares ? ` · ${post.shares} shares` : ""}</span></div>
+    <div class="post-actions"><button class="action-button ${liked ? "liked" : ""}" data-action="post-action" data-id="${post.id}" data-type="like">${liked ? "♥" : "♡"} <span>Like</span></button>
+    <button class="action-button" data-action="comment-focus" data-id="${post.id}">▤ <span>Comment</span></button>
+    <button class="action-button ${reposted ? "reposted" : ""}" data-action="post-action" data-id="${post.id}" data-type="repost">⟳ <span>${reposted ? "Reposted" : "Repost"}</span></button>
+    <button class="action-button" data-action="post-action" data-id="${post.id}" data-type="share">↗ <span>Share</span></button></div>
+    ${post.comments.length ? `<div class="comments">${post.comments.slice(-3).map((comment) => `<div class="comment"><strong>${esc(person(comment.userId)?.name || "Someone")}</strong> ${esc(comment.text)}</div>`).join("")}</div>` : ""}
+    <form class="comment-form" data-form="comment" data-id="${post.id}"><input name="text" placeholder="Write a comment…" maxlength="500" aria-label="Write a comment"><button class="send-mini" type="submit">Send</button></form></article>`;
+}
+function feedHTML() {
+  const posts = [...state.posts].sort((a, b) => b.createdAt - a.createdAt);
+  return `${storyStrip()}<section class="card composer"><div class="composer-top">${avatar(state.user)}<button class="composer-prompt" data-action="new-post">What’s on your mind, ${esc(state.user.name.split(" ")[0])}?</button></div>
+    <div class="composer-bottom"><div class="composer-options"><button class="option-button" data-action="new-post">▧ Photo</button><button class="option-button" data-action="add-story">◉ Story</button><button class="option-button" data-action="add-instant">▣ Instant</button></div><button class="mini-button" data-action="new-post">Create</button></div></section>
+    <div class="section-title-row"><div class="section-title">Your feed</div><button class="muted-link" data-action="refresh">Newest first ↓</button></div>
+    <section class="feed">${posts.length ? posts.map(postCard).join("") : `<div class="card empty-state"><strong>Your feed starts here.</strong>Say hello with your first post, then invite a friend to join your local La Chat.</div>`}</section>`;
+}
+function profileContent() {
+  const user = state.user;
+  const ownPosts = state.posts.filter((post) => post.userId === user.id);
+  const ownStories = state.stories.filter((story) => story.userId === user.id);
+  return `<section class="card" style="padding:20px"><div class="profile-top">${avatar(user)}<div><div class="post-author" style="font-size:16px">${esc(user.name)}</div><div class="post-time">${esc(user.email)}</div></div><button class="button secondary" style="margin-left:auto" data-action="edit-profile">Edit profile</button></div>
+    <div class="profile-bio">${esc(user.bio || "Add a little intro so people know you.")}${user.location ? `<br>⌖ ${esc(user.location)}` : ""}</div>
+    <div class="profile-stats"><span><strong>${ownPosts.length}</strong> posts</span><span><strong>${ownStories.length}</strong> stories</span><span><strong>${user.highlights?.length || 0}</strong> highlights</span></div>
+    <div class="section-title-row"><div class="section-title">Highlights</div><button class="muted-link" data-action="add-highlight">+ Add from story</button></div>
+    <div class="highlight-row">${(user.highlights || []).map((highlight) => `<div class="highlight"><div class="highlight-circle">✦</div>${esc(highlight.name)}</div>`).join("") || `<span class="post-time">Save a story here to keep it on your profile.</span>`}</div>
+    <div class="section-title-row"><div class="section-title">Your posts</div><button class="muted-link" data-action="settings">Themes &amp; colors</button></div></section>
+    <section class="feed" style="margin-top:15px">${ownPosts.length ? ownPosts.sort((a, b) => b.createdAt - a.createdAt).map(postCard).join("") : `<div class="card empty-state">Your posts will appear here.</div>`}</section>
+    <div style="margin-top:18px"><button class="button secondary" data-action="settings">⚙ Preferences</button> <button class="button secondary" data-action="logout">Log out</button></div>`;
+}
+function instantContent() {
+  const instants = [...state.instants].sort((a, b) => b.createdAt - a.createdAt);
+  return `<div class="section-title-row"><div><div class="section-title">Little moments, full screen.</div><div class="page-subheading">Swipe or scroll to explore Instants.</div></div><button class="button" data-action="add-instant">＋ Instant</button></div>
+    <section class="instant-feed">${instants.length ? instants.map((instant) => {
+      const owner = person(instant.userId) || { name: "Someone" };
+      return `<article class="instant-card"><img src="${instant.image}" alt="Instant by ${esc(owner.name)}"><div class="instant-overlay"><div class="instant-user">${avatar(owner)} ${esc(owner.name)}</div><div class="instant-caption">${esc(instant.caption)}</div></div><button class="instant-like ${instant.likes.includes(state.user.id) ? "liked" : ""}" data-action="instant-like" data-id="${instant.id}">♥ <span>${instant.likes.length}</span></button></article>`;
+    }).join("") : `<div class="card empty-state"><strong>No Instants yet.</strong>Share a portrait-oriented image for your circle.</div>`}</section>`;
+}
+function messagesPage() {
+  const others = state.users.filter((user) => user.id !== state.user.id);
+  if (!state.chatId && others.length) state.chatId = others[0].id;
+  const selected = person(state.chatId);
+  return `<section class="card chat-layout"><div class="chat-people">${others.length ? others.map((user) => `<button class="chat-person ${user.id === state.chatId ? "active" : ""}" data-action="select-chat" data-id="${user.id}">${avatar(user)}<span>${esc(user.name)}</span></button>`).join("") : `<div class="empty-state" style="padding:12px 4px">No one here yet. Create another account on this server to start chatting.</div>`}</div>
+    <div class="chat-window">${selected ? `<div class="right-heading">${avatar(selected)} ${esc(selected.name)}<span class="call-actions"><button class="mini-button" data-action="call" data-type="audio" title="Audio call">☎</button><button class="mini-button" data-action="call" data-type="video" title="Video call">▣</button></span></div>
+    <div id="chat-messages" class="chat-messages"><div class="empty-state">Loading messages…</div></div><form class="chat-compose" data-form="message"><input class="field" name="text" maxlength="1000" placeholder="Write a message…" aria-label="Write a message"><button class="button" type="submit">Send</button></form>` : `<div class="empty-state"><strong>Your messages</strong>Choose someone to start a conversation.</div>`}</div></section>
+    <p class="page-subheading" style="margin:12px 2px">Messages refresh locally every few seconds. Calls use browser WebRTC; allow microphone or camera access when prompted.</p>`;
+}
+function assistantPanel() {
+  return `<section class="assistant-panel"><div class="assistant-header"><div class="assistant-avatar">SH</div><div><div class="assistant-title">Strad Helper</div><div class="assistant-desc">Local rules assistant · no cloud model</div></div><button class="modal-close" style="margin-left:auto" data-action="assistant-toggle">×</button></div>
+    <div class="assistant-messages" id="assistant-messages">${state.assistantMessages.map((message) => `<div class="assistant-message ${message.mine ? "mine" : ""}">${esc(message.text)}</div>`).join("")}</div>
+    <form class="assistant-input" data-form="assistant"><input name="text" placeholder="Ask me something…" maxlength="300" aria-label="Ask SH"><button class="mini-button">Send</button></form></section>`;
+}
+function renderApp() {
+  app.classList.remove("hidden");
+  if (!state.user) return authScreen();
+  themeClass(state.user.theme);
+  let pageTitle = "Good to see you";
+  let subtitle = "A fresh little corner of the internet.";
+  let content = feedHTML();
+  if (state.page === "profile") { pageTitle = "Your profile"; subtitle = "Make it feel like you."; content = profileContent(); }
+  if (state.page === "instants") { pageTitle = "Instants"; subtitle = "The little things, in full view."; content = instantContent(); }
+  if (state.page === "messages") { pageTitle = "Messages"; subtitle = "Just between your people."; content = messagesPage(); }
+  app.innerHTML = shell(pageTitle, subtitle, content);
+  if (state.page === "home" && location.hash.startsWith("#post-")) {
+    const target = location.hash.slice(1);
+    setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+  }
+  if (state.page === "messages") {
+    loadMessages();
+    clearInterval(state.chatTimer);
+    state.chatTimer = setInterval(loadMessages, 2500);
+  } else clearInterval(state.chatTimer);
+  startSignalPolling();
+  bindMascot();
+}
+function bindMascot() {
+  const card = document.querySelector("#mascot-card");
+  const figure = document.querySelector("#mascot");
+  if (card && figure) card.onpointermove = (event) => {
+    const rect = card.getBoundingClientRect();
+    figure.style.transform = `rotateY(${((event.clientX - rect.left) / rect.width - .5) * 28}deg) rotateX(${(.5 - (event.clientY - rect.top) / rect.height) * 18}deg)`;
+  };
+}
+function navigate(page) {
+  state.profileId = null;
+  setPage(page);
+}
+async function logout(callServer = true) {
+  if (callServer && state.token) request("/api/auth/logout", { method: "POST" }).catch(() => {});
+  sessionStorage.removeItem("la-chat-token");
+  state.token = "";
+  state.user = null;
+  state.page = "home";
+  clearInterval(state.chatTimer);
+  clearInterval(state.signalTimer);
+  cleanupCall();
+  closeModal();
+  authScreen("login");
+}
+
+function imageFromInput(file, callback) {
+  if (!file) return;
+  if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
+    toast("Choose an image under 5 MB.", "error");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => callback(reader.result);
+  reader.onerror = () => toast("That image could not be read.", "error");
+  reader.readAsDataURL(file);
+}
+function newPostModal() {
+  showModal("Create a post", `<form class="form-stack" data-form="new-post"><textarea class="field" name="text" maxlength="2000" placeholder="What’s on your mind?"></textarea>
+    <label class="file-picker">▧ &nbsp; Add a photo <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" name="image"></label><img class="preview-image hidden" alt="Selected image preview"><input type="hidden" name="imageData">
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Share post</button></div></form>`);
+}
+function storyModal() {
+  showModal("Share a story", `<form class="form-stack" data-form="new-story"><textarea class="field" name="text" maxlength="400" placeholder="Add a thought to your story…"></textarea>
+    <label class="file-picker">◉ &nbsp; Add a photo <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" name="image"></label><img class="preview-image hidden" alt="Selected image preview"><input type="hidden" name="imageData">
+    <div class="code-hint">Stories disappear automatically after 24 hours. Save active stories to a profile highlight.</div>
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Share story</button></div></form>`);
+}
+function instantModal() {
+  showModal("Create an Instant", `<form class="form-stack" data-form="new-instant"><label><span class="field-label">Caption</span><input class="field" name="caption" maxlength="300" placeholder="A little moment…"></label>
+    <label class="file-picker">▣ &nbsp; Choose an image for your Instant <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" name="image"></label><img class="preview-image hidden" alt="Selected image preview"><input type="hidden" name="imageData">
+    <div class="code-hint">Instants are image-first vertical moments (video upload is not enabled in this local build).</div>
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Publish Instant</button></div></form>`);
+}
+function editProfileModal() {
+  showModal("Edit your profile", `<form class="form-stack" data-form="edit-profile"><label><span class="field-label">Name</span><input class="field" name="name" maxlength="60" required value="${esc(state.user.name)}"></label>
+    <label><span class="field-label">About you</span><textarea class="field" name="bio" maxlength="240" placeholder="A little about you…">${esc(state.user.bio || "")}</textarea></label>
+    <label><span class="field-label">Location</span><input class="field" name="location" maxlength="60" value="${esc(state.user.location || "")}" placeholder="City, country"></label>
+    <label class="file-picker">◉ &nbsp; Change profile picture <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" name="avatarFile"></label><img class="preview-image hidden" alt="Avatar preview"><input type="hidden" name="avatarData">
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Save changes</button></div></form>`);
+}
+function settingsModal() {
+  const chosen = state.user.theme || "dark";
+  showModal("Your look & feel", `<div class="code-hint">Choose a built-in theme, then tune the accent colors. Your choice is saved to your local profile.</div>
+    <div class="theme-grid" style="margin-top:14px">${themes.map((theme) => `<button class="theme-choice ${chosen === theme.id ? "selected" : ""}" data-action="choose-theme" data-theme="${theme.id}"><span class="theme-swatch">${theme.colors.map((color) => `<i style="background:${color}"></i>`).join("")}</span><strong>${theme.name}</strong><small>${theme.note}</small></button>`).join("")}</div>
+    <div class="color-row"><label class="color-control">Action accent<input type="color" id="green-color" value="${state.user.colors?.green || "#55e5a1"}"></label><label class="color-control">Status accent<input type="color" id="red-color" value="${state.user.colors?.red || "#ff5b67"}"></label></div>
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Done</button><button class="button" data-action="save-colors">Save colors</button></div>`);
+}
+function viewProfile(userId) {
+  const user = person(userId);
+  if (!user) return toast("That profile is not available.", "error");
+  const posts = state.posts.filter((post) => post.userId === userId);
+  showModal(userId === state.user.id ? "Your profile" : user.name, `<div class="profile-top">${avatar(user)}<div><div class="post-author" style="font-size:15px">${esc(user.name)}</div><div class="post-time">${esc(user.email)}</div></div></div>
+    <div class="profile-bio">${esc(user.bio || "No bio yet.")}${user.location ? `<br>⌖ ${esc(user.location)}` : ""}</div>
+    <div class="profile-stats"><span><strong>${posts.length}</strong> posts</span><span><strong>${user.highlights?.length || 0}</strong> highlights</span></div>
+    <div class="highlight-row">${(user.highlights || []).map((highlight) => `<div class="highlight"><div class="highlight-circle">✦</div>${esc(highlight.name)}</div>`).join("")}</div>
+    ${userId !== state.user.id ? `<div class="modal-actions"><button class="button secondary" data-action="message-user" data-id="${user.id}">✉ Message</button><button class="button" data-action="close-modal">Done</button></div>` : ""}`);
+}
+function viewStory(userId) {
+  const stories = state.stories.filter((story) => story.userId === userId);
+  const user = person(userId);
+  if (!stories.length) return toast("No active stories to view.");
+  let index = 0;
+  const draw = () => {
+    const story = stories[index];
+    showModal(`${esc(user?.name || "Story")} · ${index + 1}/${stories.length}`, `<div style="text-align:center">${story.image ? `<img src="${story.image}" alt="Story" style="max-width:100%;max-height:55vh;border-radius:12px">` : ""}
+      <p class="post-text">${esc(story.text)}</p><div class="post-time">${timeAgo(story.createdAt)}</div></div>
+      <div class="modal-actions">${userId === state.user.id ? `<button class="button secondary" data-action="highlight-story" data-id="${story.id}">☆ Save to highlight</button>` : ""}
+      ${stories.length > 1 ? `<button class="button secondary" data-action="story-next">${index + 1 < stories.length ? "Next →" : "Start over"}</button>` : ""}<button class="button" data-action="close-modal">Done</button></div>`);
+    modalRoot.querySelector('[data-action="story-next"]')?.addEventListener("click", () => { index = (index + 1) % stories.length; draw(); });
+  };
+  draw();
+}
+function addHighlightModal(storyId = "") {
+  const active = state.stories.filter((story) => story.userId === state.user.id);
+  if (!active.length) return toast("Share a story first; active stories can be saved here.");
+  showModal("Save a story to highlights", `<form class="form-stack" data-form="highlight"><label><span class="field-label">Highlight name</span><input class="field" name="name" maxlength="30" placeholder="My moments" required></label>
+    <label><span class="field-label">Story</span><select class="field" name="storyId">${active.map((story) => `<option value="${story.id}" ${story.id === storyId ? "selected" : ""}>${esc(story.text || "Photo story")} · ${timeAgo(story.createdAt)}</option>`).join("")}</select></label>
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Save highlight</button></div></form>`);
+}
+function chatModal() {
+  state.page = "messages";
+  renderApp();
+}
+async function loadMessages() {
+  const box = document.querySelector("#chat-messages");
+  if (!box || !state.chatId) return;
+  try {
+    const messages = await request(`/api/messages?with=${encodeURIComponent(state.chatId)}`);
+    if (!document.querySelector("#chat-messages")) return;
+    box.innerHTML = messages.length ? [...messages].reverse().map((message) => `<div class="message ${message.from === state.user.id ? "mine" : ""}">${esc(message.text)}<div class="message-time">${timeAgo(message.createdAt)}</div></div>`).join("") : `<div class="empty-state">Say hello to ${esc(person(state.chatId)?.name || "your person")}.</div>`;
+    box.scrollTop = box.scrollHeight;
+  } catch (error) { toast(error.message, "error"); }
+}
+function cleanupCall() {
+  if (state.peer) state.peer.close();
+  state.peer = null;
+  state.callId = null;
+  if (state.localStream) state.localStream.getTracks().forEach((track) => track.stop());
+  state.localStream = null;
+  state.remoteAudio?.remove();
+  state.remoteAudio = null;
+}
+async function signal(to, type, value, callType = state.callType) {
+  await postJSON("/api/calls/signal", { to, type, signal: value, callType });
+}
+async function startCall(type) {
+  if (!state.chatId || !person(state.chatId)) return toast("Choose someone to call first.", "error");
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast("WebRTC is not available in this browser.", "error");
+  try {
+    cleanupCall();
+    state.callId = state.chatId;
+    state.callType = type;
+    state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: type === "video" });
+    state.peer = createPeer(state.callId);
+    state.localStream.getTracks().forEach((track) => state.peer.addTrack(track, state.localStream));
+    const offer = await state.peer.createOffer();
+    await state.peer.setLocalDescription(offer);
+    await signal(state.callId, "offer", state.peer.localDescription.toJSON(), type);
+    showModal(`${type === "video" ? "Video" : "Audio"} call`, `<div class="empty-state"><strong>Calling ${esc(person(state.callId)?.name || "your person")}…</strong>Waiting for them to accept. Keep this page open.</div><div id="call-media"></div><div class="modal-actions"><button class="button danger" data-action="hangup">End call</button></div>`);
+  } catch (error) {
+    cleanupCall();
+    toast(error.message || "Could not start the call. Check camera and microphone permissions.", "error");
+  }
+}
+function createPeer(targetId) {
+  const peer = new RTCPeerConnection({ iceServers: [] });
+  peer.onicecandidate = (event) => {
+    if (event.candidate) signal(targetId, "candidate", event.candidate.toJSON()).catch((error) => toast(error.message, "error"));
+  };
+  peer.ontrack = (event) => {
+    const media = document.querySelector("#call-media");
+    if (!media) return;
+    const video = document.createElement(event.track.kind === "video" ? "video" : "audio");
+    video.autoplay = true;
+    video.playsInline = true;
+    video.srcObject = event.streams[0];
+    if (event.track.kind === "video") video.style.cssText = "width:100%;max-height:260px;border-radius:12px";
+    else video.className = "hidden";
+    media.append(video);
+    state.remoteAudio = video;
+  };
+  return peer;
+}
+function startSignalPolling() {
+  clearInterval(state.signalTimer);
+  if (!state.token) return;
+  const poll = async () => {
+    try {
+      const signals = await request("/api/calls/signals");
+      state.signalWarning = false;
+      for (const item of signals) await receiveSignal(item);
+    } catch (error) {
+      if (!state.signalWarning) {
+        console.warn("Call signalling is temporarily unavailable:", error);
+        toast("Call signalling is temporarily unavailable; retrying.", "error");
+        state.signalWarning = true;
+      }
+    }
+  };
+  poll();
+  state.signalTimer = setInterval(poll, 1200);
+}
+async function receiveSignal(item) {
+  if (item.type === "hangup") {
+    if (state.callId === item.from) { cleanupCall(); closeModal(); toast("Call ended."); }
+    return;
+  }
+  if (item.type === "offer") {
+    if (state.peer) cleanupCall();
+    state.callId = item.from;
+    state.callType = item.callType || "audio";
+    showModal(`Incoming ${state.callType} call`, `<div class="empty-state"><strong>${esc(person(item.from)?.name || "Someone")} is calling.</strong>Allow microphone${state.callType === "video" ? " and camera" : ""} access to join.</div><div class="modal-actions"><button class="button danger" data-action="decline-call" data-id="${item.from}">Decline</button><button class="button" data-action="accept-call" data-id="${item.from}">Accept</button></div>`);
+    state.pendingOffer = item.signal;
+    return;
+  }
+  if (item.type === "answer" && state.peer && state.callId === item.from) {
+    await state.peer.setRemoteDescription(item.signal);
+  }
+  if (item.type === "candidate" && state.peer && state.callId === item.from) {
+    try { await state.peer.addIceCandidate(item.signal); } catch (error) { console.warn("Could not add ICE candidate", error); }
+  }
+}
+async function acceptCall(from) {
+  try {
+    state.callId = from;
+    state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: state.callType === "video" });
+    state.peer = createPeer(from);
+    state.localStream.getTracks().forEach((track) => state.peer.addTrack(track, state.localStream));
+    await state.peer.setRemoteDescription(state.pendingOffer);
+    const answer = await state.peer.createAnswer();
+    await state.peer.setLocalDescription(answer);
+    await signal(from, "answer", state.peer.localDescription.toJSON(), state.callType);
+    showModal(`${state.callType === "video" ? "Video" : "Audio"} call`, `<div class="empty-state"><strong>Connected with ${esc(person(from)?.name || "your person")}</strong></div><div id="call-media"></div><div class="modal-actions"><button class="button danger" data-action="hangup">End call</button></div>`);
+  } catch (error) { cleanupCall(); toast(error.message || "Could not accept call.", "error"); }
+}
+async function hangup() {
+  const target = state.callId;
+  if (target) await signal(target, "hangup", { ended: true }).catch(() => {});
+  cleanupCall();
+  closeModal();
+}
+function shReply(text) {
+  const query = text.toLowerCase();
+  if (/^(hi|hello|hey|howdy)\b/.test(query)) return "Hey there! What are you curious about? I can explain posting, themes, stories, messages, or account help.";
+  if (/post|photo|image|feed/.test(query)) return "To post: choose ＋ Post or “What’s on your mind?” in Home. Add text, optionally choose a photo, then Share post. Your feed is newest first.";
+  if (/theme|color|colour|dark|light|bubble|slick/.test(query)) return "Open My profile, then Themes & colors. Pick Dark, Light, Bubble, or Slick, adjust the two accent colors, and save.";
+  if (/password|reset|forgot|login|log in|code|otp|email/.test(query)) return "On the login screen, choose “Forgot password?” and request a local one-time code. The code is displayed in this demo because no mail service is connected. Sign-in also uses a one-time code.";
+  if (/story|highlight/.test(query)) return "Share a Story from Home. It expires after 24 hours. To keep it, open your story and choose “Save to highlight”, or use Add from story on your profile.";
+  if (/instant|reel|video/.test(query)) return "Instants are image-first, full-screen vertical posts. Open Instants and choose + Instant. Video uploads aren't enabled in this local build.";
+  if (/message|chat|call|audio|video/.test(query)) return "Open Messages and choose a person to chat. Messages refresh every couple of seconds. Use the phone or video icon to start a browser WebRTC call; both browsers need microphone/camera permission and a direct network path.";
+  if (/profile|account|name|bio|avatar/.test(query)) return "Open My profile and choose Edit profile to change your name, bio, location, or profile picture.";
+  if (/like|comment|share|repost/.test(query)) return "Every feed post has Like, Comment, Repost, and Share actions. Likes and reposts toggle; comments and counts are stored locally.";
+  if (/help|what can you do|who are you/.test(query)) return "I’m SH (Strad Helper), a small rule-based helper running in this browser. I can answer common La Chat how-to questions, but I’m not a general AI model and can’t browse, access private information, or perform actions for you.";
+  return "I’m a lightweight local helper, so I may not know that one yet. Try asking about posts, stories, themes, password reset, messages, or your profile.";
+}
+function addAssistantMessage(text, mine = false) {
+  state.assistantMessages.push({ text, mine });
+  state.assistantMessages = state.assistantMessages.slice(-30);
+  const box = document.querySelector("#assistant-messages");
+  if (box) {
+    box.innerHTML = state.assistantMessages.map((message) => `<div class="assistant-message ${message.mine ? "mine" : ""}">${esc(message.text)}</div>`).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+}
+function fileInputChange(input) {
+  const form = input.closest("form");
+  const file = input.files?.[0];
+  imageFromInput(file, (data) => {
+    const hidden = form.querySelector('[name="imageData"],[name="avatarData"]');
+    hidden.value = data;
+    const preview = form.querySelector(".preview-image");
+    preview.src = data;
+    preview.classList.remove("hidden");
+  });
+}
+
+document.addEventListener("click", async (event) => {
+  const control = event.target.closest("[data-action]");
+  if (!control) {
+    if (event.target.classList.contains("modal-backdrop")) closeModal();
+    return;
+  }
+  const action = control.dataset.action;
+  try {
+    if (action === "auth-tab") authScreen(control.dataset.view);
+    if (action === "forgot") authScreen("forgot");
+    if (action === "back-login") authScreen("login");
+    if (action === "navigate") navigate(control.dataset.page);
+    if (action === "new-post") newPostModal();
+    if (action === "add-story") storyModal();
+    if (action === "add-instant") instantModal();
+    if (action === "edit-profile") editProfileModal();
+    if (action === "settings") settingsModal();
+    if (action === "close-modal") closeModal();
+    if (action === "logout") await logout();
+    if (action === "refresh") { await refreshData(); renderApp(); toast("Everything is up to date.", "success"); }
+    if (action === "view-profile") viewProfile(control.dataset.id);
+    if (action === "open-chat") { state.page = "messages"; renderApp(); }
+    if (action === "message-user") { state.chatId = control.dataset.id; closeModal(); state.page = "messages"; renderApp(); }
+    if (action === "select-chat") { state.chatId = control.dataset.id; renderApp(); }
+    if (action === "view-story") viewStory(control.dataset.id);
+    if (action === "add-highlight") addHighlightModal();
+    if (action === "highlight-story") addHighlightModal(control.dataset.id);
+    if (action === "assistant-toggle") { state.assistantOpen = !state.assistantOpen; renderApp(); }
+    if (action === "comment-focus") {
+      document.querySelector(`.comment-form[data-id="${CSS.escape(control.dataset.id)}"] input`)?.focus();
+    }
+    if (action === "post-action") {
+      const post = await postJSON(`/api/posts/${control.dataset.id}/${control.dataset.type}`, {});
+      state.posts = state.posts.map((entry) => entry.id === post.id ? post : entry);
+      renderApp();
+      if (control.dataset.type === "share") {
+        const shareText = `${location.origin}/#post-${post.id}`;
+        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(shareText).catch(() => {});
+        toast("Post shared — link copied if clipboard access is available.", "success");
+      } else if (control.dataset.type === "repost") toast("Repost added to your circle.", "success");
+    }
+    if (action === "instant-like") {
+      const instant = await postJSON(`/api/instants/${control.dataset.id}/like`, {});
+      state.instants = state.instants.map((entry) => entry.id === instant.id ? instant : entry);
+      renderApp();
+    }
+    if (action === "choose-theme") {
+      state.user = await request("/api/me", { method: "PATCH", body: JSON.stringify({ theme: control.dataset.theme }) });
+      themeClass(state.user.theme);
+      settingsModal();
+    }
+    if (action === "save-colors") {
+      const colors = { green: document.querySelector("#green-color").value, red: document.querySelector("#red-color").value };
+      state.user = await request("/api/me", { method: "PATCH", body: JSON.stringify({ colors }) });
+      themeClass(state.user.theme);
+      settingsModal();
+      toast("Your colors are saved.", "success");
+    }
+    if (action === "call") await startCall(control.dataset.type);
+    if (action === "accept-call") await acceptCall(control.dataset.id);
+    if (action === "decline-call") { await signal(control.dataset.id, "hangup", { declined: true }); cleanupCall(); closeModal(); }
+    if (action === "hangup") await hangup();
+  } catch (error) {
+    toast(error.message || "That action could not be completed.", "error");
+  }
+});
+
+document.addEventListener("change", (event) => {
+  if (event.target.matches('input[type="file"]')) fileInputChange(event.target);
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.id === "search-input") {
+    const suggestions = document.querySelector("#suggestions");
+    if (suggestions) suggestions.innerHTML = suggestionsHTML(event.target.value);
+  }
+});
+
+document.addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (!form.matches("form")) return;
+  event.preventDefault();
+  const data = new FormData(form);
+  const values = Object.fromEntries(data.entries());
+  const submit = form.querySelector('[type="submit"],button:not([type])');
+  if (submit) submit.disabled = true;
+  const errorBox = form.querySelector(".auth-error");
+  if (errorBox) errorBox.textContent = "";
+  try {
+    if (form.id === "auth-form") {
+      const view = state.authView;
+      if (view === "signup") {
+        await postJSON("/api/auth/signup", { name: values.name, email: values.email, password: values.password });
+        state.authCodeEmail = values.email.toLowerCase();
+        authScreen("login");
+        toast("Account created. Log in to verify your email code.", "success");
+      } else if (view === "login") {
+        const result = await postJSON("/api/auth/login", { email: values.email, password: values.password });
+        state.authCodeEmail = values.email.toLowerCase();
+        state.lastAuthCode = result.code;
+        authScreen("verify", result.code, result.email);
+      } else if (view === "verify") {
+        const result = await postJSON("/api/auth/verify", { email: state.authCodeEmail, code: values.code });
+        state.token = result.token;
+        sessionStorage.setItem("la-chat-token", result.token);
+        state.user = result.user;
+        await refreshData();
+        state.page = "home";
+        renderApp();
+      } else if (view === "forgot") {
+        const result = await postJSON("/api/auth/reset/request", { email: values.email });
+        state.authCodeEmail = values.email.toLowerCase();
+        state.lastResetCode = result.code;
+        authScreen("reset", result.code, result.email);
+      } else if (view === "reset") {
+        state.resetCode = values.code;
+        authScreen("reset-code", null, state.authCodeEmail);
+      } else if (view === "reset-code") {
+        await postJSON("/api/auth/reset/complete", { email: state.authCodeEmail, code: state.resetCode, password: values.password });
+        authScreen("login");
+        toast("Password updated. Sign in with your new password.", "success");
+      }
+    } else if (form.dataset.form === "new-post") {
+      const post = await postJSON("/api/posts", { text: values.text, image: values.imageData });
+      state.posts.unshift(post);
+      closeModal();
+      renderApp();
+      toast("Your post is live.", "success");
+    } else if (form.dataset.form === "new-story") {
+      await postJSON("/api/stories", { text: values.text, image: values.imageData });
+      state.stories = await request("/api/stories");
+      closeModal();
+      renderApp();
+      toast("Story shared. It will be here for 24 hours.", "success");
+    } else if (form.dataset.form === "new-instant") {
+      const instant = await postJSON("/api/instants", { caption: values.caption, image: values.imageData });
+      state.instants.unshift(instant);
+      closeModal();
+      state.page = "instants";
+      renderApp();
+      toast("Your Instant is live.", "success");
+    } else if (form.dataset.form === "edit-profile") {
+      state.user = await request("/api/me", { method: "PATCH", body: JSON.stringify({
+        name: values.name, bio: values.bio, location: values.location,
+        ...(values.avatarData ? { avatar: values.avatarData } : {}),
+      }) });
+      closeModal();
+      renderApp();
+      toast("Profile updated.", "success");
+    } else if (form.dataset.form === "highlight") {
+      await postJSON("/api/highlights", { name: values.name, storyId: values.storyId });
+      await refreshData();
+      closeModal();
+      renderApp();
+      toast("Added to your highlights.", "success");
+    } else if (form.dataset.form === "comment") {
+      const post = await postJSON(`/api/posts/${form.dataset.id}/comment`, { text: values.text });
+      state.posts = state.posts.map((entry) => entry.id === post.id ? post : entry);
+      renderApp();
+    } else if (form.dataset.form === "message") {
+      await postJSON("/api/messages", { to: state.chatId, text: values.text });
+      form.reset();
+      await loadMessages();
+    } else if (form.dataset.form === "assistant") {
+      const text = String(values.text || "").trim();
+      if (!text) return;
+      addAssistantMessage(text, true);
+      form.reset();
+      setTimeout(() => addAssistantMessage(shReply(text)), 220);
+    }
+  } catch (error) {
+    if (errorBox) errorBox.textContent = error.message;
+    else toast(error.message || "That action could not be completed.", "error");
+  } finally {
+    if (submit?.isConnected) submit.disabled = false;
+  }
+});
+
+const loading = document.querySelector("#loading");
+const loadingMark = document.querySelector("#loading-mark");
+let dragStart = null;
+let rotation = 0;
+loadingMark.addEventListener("pointerdown", (event) => {
+  dragStart = { x: event.clientX, y: event.clientY, rotation };
+  loadingMark.setPointerCapture(event.pointerId);
+});
+loadingMark.addEventListener("pointermove", (event) => {
+  if (!dragStart) return;
+  rotation = dragStart.rotation + (event.clientX - dragStart.x) * .8;
+  loadingMark.style.transform = `rotateY(${rotation}deg) rotateX(${(event.clientY - dragStart.y) * -.5}deg)`;
+});
+loadingMark.addEventListener("pointerup", () => { dragStart = null; });
+
+async function start() {
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  loading.classList.add("done");
+  setTimeout(() => loading.remove(), 750);
+  if (state.token) {
+    try { await refreshData(); renderApp(); }
+    catch { sessionStorage.removeItem("la-chat-token"); state.token = ""; authScreen("login"); }
+  } else authScreen("login");
+}
+start();
