@@ -5,12 +5,14 @@ const state = {
   token: sessionStorage.getItem("la-chat-token") || "",
   user: null,
   users: [],
+  groups: [],
   posts: [],
   stories: [],
   instants: [],
   page: "home",
   profileId: null,
   chatId: null,
+  chatKind: "user",
   chatTimer: null,
   signalTimer: null,
   peer: null,
@@ -21,6 +23,7 @@ const state = {
   assistantOpen: false,
   signalWarning: false,
   assistantMessages: [{ mine: false, text: "Hey! I’m SH, your local La Chat helper. Ask me how to use something here." }],
+  avatarStudio: { image: null, zoom: 1, angle: 0, x: 0, y: 0 },
 };
 const themes = [
   { id: "dark", name: "Dark", note: "The original green & red", colors: ["#090c0b", "#111614", "#55e5a1", "#ff5b67"] },
@@ -133,6 +136,7 @@ async function refreshData() {
     request("/api/me"), request("/api/users"), request("/api/posts"),
     request("/api/stories"), request("/api/instants"),
   ]);
+  state.groups = await request("/api/groups");
   state.user = me;
   state.users = users;
   state.posts = posts;
@@ -152,7 +156,7 @@ function shell(pageTitle, subtitle, content) {
     <nav class="nav-list" aria-label="Main navigation">
       ${[["home", "⌂", "Home"], ["instants", "▣", "Instants"], ["messages", "✉", "Messages"], ["friends", "♧", "Friends"], ["profile", "◉", "My profile"]].map(([id, icon, label]) => `<button class="nav-item ${state.page === id ? "active" : ""}" data-action="navigate" data-page="${id}"><span class="nav-icon">${icon}</span>${label}</button>`).join("")}
     </nav><div class="sidebar-spacer"></div><div class="side-note"><strong>Made for your circle.</strong>Share a moment, start a conversation, and make this space yours.</div>
-    <div class="sidebar-user" data-action="navigate" data-page="profile">${avatar(state.user)}<div><div class="user-name">${esc(state.user.name)}</div><div class="user-handle">${esc(state.user.email)}</div></div><span class="more">···</span></div>
+    <div class="sidebar-user" data-action="navigate" data-page="profile"><button class="sidebar-avatar-button" data-action="avatar-studio" aria-label="Open Avatar Studio">${avatar(state.user)}<span>✦</span></button><div><div class="user-name">${esc(state.user.name)}</div><div class="user-handle">${esc(state.user.email)}</div></div><span class="more">···</span></div>
   </aside><main class="main">${header(pageTitle, subtitle)}<div class="content-column">${content}</div></main>
   <aside class="rightbar"><section class="right-section"><div class="right-heading">Your profile hub <span class="online-dot"></span></div>
     <div class="profile-hub" id="mascot-card"><div class="hub-orbit orbit-a"></div><div class="hub-orbit orbit-b"></div><div class="figure-glow"></div><div class="mascot-stage"><div class="figure" id="mascot"><div class="figure-head"><span class="figure-blush blush-left"></span><span class="figure-blush blush-right"></span></div><div class="figure-body"><span class="figure-badge">✦</span></div></div></div>
@@ -210,7 +214,7 @@ function profileContent() {
   const user = state.user;
   const ownPosts = state.posts.filter((post) => post.userId === user.id);
   const ownStories = state.stories.filter((story) => story.userId === user.id);
-  return `<section class="card" style="padding:20px"><div class="profile-top">${avatar(user)}<div><div class="post-author" style="font-size:16px">${esc(user.name)}</div><div class="post-time">${esc(user.email)}</div></div><button class="button secondary" style="margin-left:auto" data-action="edit-profile">Edit profile</button></div>
+  return `<section class="card" style="padding:20px"><div class="profile-top"><button class="avatar-launch" data-action="avatar-studio" aria-label="Open Avatar Studio">${avatar(user)}<span>✦</span></button><div><div class="post-author" style="font-size:16px">${esc(user.name)}</div><div class="post-time">${esc(user.email)}</div><button class="muted-link avatar-open" data-action="avatar-studio">Open Avatar Studio →</button></div><button class="button secondary" style="margin-left:auto" data-action="edit-profile">Edit profile</button></div>
     <div class="profile-bio">${esc(user.bio || "Add a little intro so people know you.")}${user.location ? `<br>⌖ ${esc(user.location)}` : ""}</div>
     <div class="profile-stats"><span><strong>${ownPosts.length}</strong> posts</span><span><strong>${ownStories.length}</strong> stories</span><span><strong>${user.highlights?.length || 0}</strong> highlights</span></div>
     <div class="section-title-row"><div class="section-title">Highlights</div><button class="muted-link" data-action="add-highlight">+ Add from story</button></div>
@@ -241,12 +245,15 @@ function friendsContent() {
 }
 function messagesPage() {
   const others = state.users.filter((user) => user.id !== state.user.id);
-  if (!state.chatId && others.length) state.chatId = others[0].id;
-  const selected = person(state.chatId);
-  return `<section class="card chat-layout"><div class="chat-people">${others.length ? others.map((user) => `<button class="chat-person ${user.id === state.chatId ? "active" : ""}" data-action="select-chat" data-id="${user.id}">${avatar(user)}<span>${esc(user.name)}</span></button>`).join("") : `<div class="empty-state" style="padding:12px 4px">No one here yet. Create another account on this server to start chatting.</div>`}</div>
-    <div class="chat-window">${selected ? `<div class="right-heading">${avatar(selected)} ${esc(selected.name)}<span class="call-actions"><button class="mini-button" data-action="call" data-type="audio" title="Audio call">☎</button><button class="mini-button" data-action="call" data-type="video" title="Video call">▣</button></span></div>
-    <div id="chat-messages" class="chat-messages"><div class="empty-state">Loading messages…</div></div><form class="chat-compose" data-form="message"><input class="field" name="text" maxlength="1000" placeholder="Write a message…" aria-label="Write a message"><button class="button" type="submit">Send</button></form>` : `<div class="empty-state"><strong>Your messages</strong>Choose someone to start a conversation.</div>`}</div></section>
-    <p class="page-subheading" style="margin:12px 2px">Messages refresh locally every few seconds. Calls use browser WebRTC; allow microphone or camera access when prompted.</p>`;
+  if (!state.chatId && others.length) { state.chatId = others[0].id; state.chatKind = "user"; }
+  const selected = state.chatKind === "group" ? state.groups.find((group) => group.id === state.chatId) : person(state.chatId);
+  const groupButtons = state.groups.map((group) => `<button class="chat-person ${state.chatKind === "group" && group.id === state.chatId ? "active" : ""}" data-action="select-group" data-id="${group.id}"><span class="avatar group-avatar">✦</span><span>${esc(group.name)}</span></button>`).join("");
+  const peopleButtons = others.map((user) => `<button class="chat-person ${state.chatKind === "user" && user.id === state.chatId ? "active" : ""}" data-action="select-chat" data-id="${user.id}">${avatar(user)}<span>${esc(user.name)}</span></button>`).join("");
+  return `<section class="card chat-layout"><div class="chat-people"><button class="mini-button new-group" data-action="create-group">＋ New group</button><div class="chat-list-label">GROUP CHATS</div>${groupButtons || `<div class="chat-empty">None yet</div>`}<div class="chat-list-label">PEOPLE</div>${peopleButtons || `<div class="chat-empty">No other accounts</div>`}</div>
+    <div class="chat-window">${selected ? `<div class="right-heading">${state.chatKind === "group" ? `<span class="avatar group-avatar">✦</span>` : avatar(selected)} <span class="chat-title">${esc(state.chatKind === "group" ? selected.name : selected.name)}</span>${state.chatKind === "group" ? `<span class="group-subtitle">${selected.members.length} members</span>` : ""}<span class="call-actions"><button class="mini-button" data-action="call" data-type="audio" title="Start encrypted voice call">☎</button><button class="mini-button" data-action="call" data-type="video" title="Start encrypted video call">▣</button></span></div>
+    <div class="encryption-note">🔒 Calls are end-to-end media encrypted. Only call members can decrypt.</div>
+    <div id="chat-messages" class="chat-messages"><div class="empty-state">Loading messages…</div></div><form class="chat-compose" data-form="message"><input class="field" name="text" maxlength="1000" placeholder="Write a message…" aria-label="Write a message"><button class="button" type="submit">Send</button></form>` : `<div class="empty-state"><strong>Your messages</strong>Choose a person or create a group.</div>`}</div></section>
+    <p class="page-subheading" style="margin:12px 2px">Media is encrypted on each device before it leaves the browser. Group calls use a peer mesh (up to six participants); network reachability and browser E2EE support vary.</p>`;
 }
 function assistantPanel() {
   return `<section class="assistant-panel"><div class="assistant-header"><div class="assistant-avatar">SH</div><div><div class="assistant-title">Strad Helper</div><div class="assistant-desc">Local rules assistant · no cloud model</div></div><button class="modal-close" style="margin-left:auto" data-action="assistant-toggle">×</button></div>
@@ -337,6 +344,45 @@ function editProfileModal() {
     <label class="file-picker">◉ &nbsp; Change profile picture <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" name="avatarFile"></label><img class="preview-image hidden" alt="Avatar preview"><input type="hidden" name="avatarData">
     <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Save changes</button></div></form>`);
 }
+function drawAvatarStudio() {
+  const canvas = document.querySelector("#avatar-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const { image, zoom, angle, x, y } = state.avatarStudio;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#1b2921";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!image) {
+    ctx.fillStyle = "#b8f4d0";
+    ctx.font = "700 84px system-ui";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(initials(state.user.name), canvas.width / 2, canvas.height / 2);
+    return;
+  }
+  ctx.save();
+  ctx.translate(canvas.width / 2 + x, canvas.height / 2 + y);
+  ctx.rotate(angle * Math.PI / 180);
+  const cover = Math.max(canvas.width / image.width, canvas.height / image.height) * zoom;
+  ctx.drawImage(image, -image.width * cover / 2, -image.height * cover / 2, image.width * cover, image.height * cover);
+  ctx.restore();
+}
+function avatarStudioModal() {
+  state.avatarStudio = { image: null, zoom: 1, angle: 0, x: 0, y: 0 };
+  if (state.user.avatar) {
+    const image = new Image();
+    image.onload = () => { state.avatarStudio.image = image; drawAvatarStudio(); };
+    image.src = state.user.avatar;
+  }
+  showModal("Avatar Studio", `<form class="form-stack" data-form="avatar-studio">
+    <div class="studio-layout"><div class="studio-preview"><canvas id="avatar-canvas" width="320" height="320" aria-label="Avatar crop preview"></canvas><div class="studio-tip">Drag to reposition · square crop</div></div>
+      <div class="studio-tools"><label class="file-picker studio-upload">Choose a photo<input type="file" name="studioImage" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+        <label class="studio-slider"><span>Zoom</span><input id="avatar-zoom" type="range" min="1" max="3" step="0.05" value="1"></label>
+        <div class="studio-rotate"><button class="button secondary" type="button" data-action="avatar-rotate" data-angle="-90">↶ Rotate</button><button class="button secondary" type="button" data-action="avatar-rotate" data-angle="90">Rotate ↷</button></div>
+        <div class="code-hint">The saved square crop is used across your profile, posts, stories, and friend lists.</div></div></div>
+      <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Save avatar</button></div></form>`, { wide: true });
+  drawAvatarStudio();
+}
 function deleteAccountModal() {
   showModal("Permanently delete your account", `<form class="form-stack" data-form="delete-account">
     <div class="delete-warning">This permanently removes your account, posts, stories, Instants, messages, comments, likes, friend links, and active sessions. This cannot be undone.</div>
@@ -344,6 +390,18 @@ function deleteAccountModal() {
     <label><span class="field-label">Type DELETE to confirm</span><input class="field" name="confirmation" autocomplete="off" required></label>
     <div class="auth-error" role="status"></div>
     <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Keep my account</button><button class="button danger">Delete permanently</button></div>
+  </form>`);
+}
+function createGroupModal() {
+  const people = state.users.filter((user) => user.id !== state.user.id);
+  if (people.length < 1) return toast("A group needs at least one other person on this server.", "error");
+  showModal("Start a group chat", `<form class="form-stack" data-form="create-group">
+    <label><span class="field-label">Group name</span><input class="field" name="name" maxlength="50" placeholder="The usual crew" required></label>
+    <div class="field-label">Choose up to five other members</div>
+    <div class="group-picker">${people.map((user) => `<label class="group-picker-person">${avatar(user)}<span>${esc(user.name)}</span><input type="checkbox" name="members" value="${user.id}"></label>`).join("")}</div>
+    <div class="code-hint">Group voice and video use encrypted peer-to-peer connections; up to six people total.</div>
+    <div class="auth-error" role="status"></div>
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Create group</button></div>
   </form>`);
 }
 function settingsModal() {
@@ -393,61 +451,132 @@ async function loadMessages() {
   const box = document.querySelector("#chat-messages");
   if (!box || !state.chatId) return;
   try {
-    const messages = await request(`/api/messages?with=${encodeURIComponent(state.chatId)}`);
+    const query = state.chatKind === "group"
+      ? `groupId=${encodeURIComponent(state.chatId)}`
+      : `with=${encodeURIComponent(state.chatId)}`;
+    const messages = await request(`/api/messages?${query}`);
     if (!document.querySelector("#chat-messages")) return;
-    box.innerHTML = messages.length ? [...messages].reverse().map((message) => `<div class="message ${message.from === state.user.id ? "mine" : ""}">${esc(message.text)}<div class="message-time">${timeAgo(message.createdAt)}</div></div>`).join("") : `<div class="empty-state">Say hello to ${esc(person(state.chatId)?.name || "your person")}.</div>`;
+    box.innerHTML = messages.length ? [...messages].reverse().map((message) => `<div class="message ${message.from === state.user.id ? "mine" : ""}">${state.chatKind === "group" && message.from !== state.user.id ? `<strong>${esc(person(message.from)?.name || "Someone")}</strong><br>` : ""}${esc(message.text)}<div class="message-time">${timeAgo(message.createdAt)}</div></div>`).join("") : `<div class="empty-state">Say hello to ${esc(state.chatKind === "group" ? state.groups.find((group) => group.id === state.chatId)?.name || "your group" : person(state.chatId)?.name || "your person")}.</div>`;
     box.scrollTop = box.scrollHeight;
   } catch (error) { toast(error.message, "error"); }
 }
 function cleanupCall() {
-  if (state.peer) state.peer.close();
-  state.peer = null;
+  for (const peer of state.call?.peers.values() || []) {
+    peer.pc.close();
+    peer.workers.forEach((worker) => worker.terminate());
+  }
+  state.call?.peers.clear();
+  state.call = null;
   state.callId = null;
   if (state.localStream) state.localStream.getTracks().forEach((track) => track.stop());
   state.localStream = null;
   state.remoteAudio?.remove();
   state.remoteAudio = null;
 }
-async function signal(to, type, value, callType = state.callType) {
-  await postJSON("/api/calls/signal", { to, type, signal: value, callType });
+async function signal(to, type, value, call = state.call) {
+  await postJSON("/api/calls/signal", {
+    to, type, signal: value, callType: call.type, callId: call.id, groupId: call.groupId || "",
+  });
 }
-async function startCall(type) {
-  if (!state.chatId || !person(state.chatId)) return toast("Choose someone to call first.", "error");
-  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast("WebRTC is not available in this browser.", "error");
-  try {
-    cleanupCall();
-    state.callId = state.chatId;
-    state.callType = type;
-    state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: type === "video" });
-    state.peer = createPeer(state.callId);
-    state.localStream.getTracks().forEach((track) => state.peer.addTrack(track, state.localStream));
-    const offer = await state.peer.createOffer();
-    await state.peer.setLocalDescription(offer);
-    await signal(state.callId, "offer", state.peer.localDescription.toJSON(), type);
-    showModal(`${type === "video" ? "Video" : "Audio"} call`, `<div class="empty-state"><strong>Calling ${esc(person(state.callId)?.name || "your person")}…</strong>Waiting for them to accept. Keep this page open.</div><div id="call-media"></div><div class="modal-actions"><button class="button danger" data-action="hangup">End call</button></div>`);
-  } catch (error) {
-    cleanupCall();
-    toast(error.message || "Could not start the call. Check camera and microphone permissions.", "error");
+function supportsEncryptedMedia() {
+  return typeof RTCRtpScriptTransform === "function" && typeof Worker === "function" &&
+    typeof RTCRtpSender !== "undefined" && "transform" in RTCRtpSender.prototype &&
+    typeof RTCRtpReceiver !== "undefined" && "transform" in RTCRtpReceiver.prototype;
+}
+function attachMediaTransform(endpoint, operation, peer, keyBytes) {
+  if (!("transform" in endpoint)) throw new Error("This browser cannot run the required end-to-end media encryption.");
+  const worker = new Worker("/call-crypto-worker.js");
+  peer.workers.push(worker);
+  endpoint.transform = new RTCRtpScriptTransform(worker, {
+    operation, rawKey: keyBytes ? keyBytes.slice().buffer : null,
+  });
+}
+function broadcastCallKey(call, peer) {
+  if (!call.keyBytes || peer.keySent || peer.channel?.readyState !== "open") return;
+  const payload = JSON.stringify({ type: "key", key: btoa(String.fromCharCode(...call.keyBytes)) });
+  peer.channel.send(payload);
+  peer.keySent = true;
+}
+function installCallKey(call, encodedKey, sourcePeer) {
+  const rawKey = Uint8Array.from(atob(encodedKey), (char) => char.charCodeAt(0));
+  if (rawKey.byteLength !== 32) throw new Error("The encrypted call key is invalid.");
+  call.keyBytes = rawKey;
+  for (const peer of call.peers.values()) {
+    for (const worker of peer.workers) worker.postMessage({ type: "key", rawKey: rawKey.slice().buffer });
+    if (peer !== sourcePeer) broadcastCallKey(call, peer);
   }
 }
-function createPeer(targetId) {
-  const peer = new RTCPeerConnection({ iceServers: [] });
-  peer.onicecandidate = (event) => {
-    if (event.candidate) signal(targetId, "candidate", event.candidate.toJSON()).catch((error) => toast(error.message, "error"));
+function setupPeer(targetId, call, isOfferer) {
+  if (call.peers.has(targetId)) return call.peers.get(targetId);
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  const peer = { pc, workers: [], channel: null, targetId, keySent: false };
+  call.peers.set(targetId, peer);
+  pc.onicecandidate = (event) => {
+    if (event.candidate) signal(targetId, "candidate", event.candidate.toJSON(), call).catch((error) => toast(error.message, "error"));
   };
-  peer.ontrack = (event) => {
+  pc.ontrack = (event) => {
+    if (!event.receiver.transform) attachMediaTransform(event.receiver, "decrypt", peer, call.keyBytes);
     const media = document.querySelector("#call-media");
     if (!media) return;
     const video = document.createElement(event.track.kind === "video" ? "video" : "audio");
+    video.dataset.callPeer = targetId;
     video.autoplay = true;
     video.playsInline = true;
     video.srcObject = event.streams[0];
-    if (event.track.kind === "video") video.style.cssText = "width:100%;max-height:260px;border-radius:12px";
+    if (event.track.kind === "video") video.className = "call-video";
     else video.className = "hidden";
     media.append(video);
-    state.remoteAudio = video;
   };
+  const configureChannel = (channel) => {
+    peer.channel = channel;
+    channel.onopen = () => broadcastCallKey(call, peer);
+    channel.onmessage = (event) => {
+      try {
+        const message = JSON.parse(event.data);
+        if (message.type === "key" && typeof message.key === "string") installCallKey(call, message.key, peer);
+      } catch (error) { console.warn("Rejected malformed encrypted-call key message", error); }
+    };
+  };
+  if (isOfferer) configureChannel(pc.createDataChannel("la-chat-e2ee"));
+  else pc.ondatachannel = (event) => configureChannel(event.channel);
+  if (state.localStream) state.localStream.getTracks().forEach((track) => pc.addTrack(track, state.localStream));
+  configureMediaTransforms(pc, peer, call);
   return peer;
+}
+function configureMediaTransforms(pc, peer, call) {
+  for (const transceiver of pc.getTransceivers()) {
+    if (transceiver.sender.track && !transceiver.sender.transform) attachMediaTransform(transceiver.sender, "encrypt", peer, call.keyBytes);
+    if (!transceiver.receiver.transform) attachMediaTransform(transceiver.receiver, "decrypt", peer, call.keyBytes);
+  }
+}
+async function offerPeer(targetId, call) {
+  const peer = setupPeer(targetId, call, true);
+  const offer = await peer.pc.createOffer();
+  await peer.pc.setLocalDescription(offer);
+  await signal(targetId, "offer", peer.pc.localDescription.toJSON(), call);
+}
+async function startCall(type) {
+  if (state.call) return toast("End the current call before starting another.", "error");
+  if (!supportsEncryptedMedia()) return toast("This browser does not support La Chat's required encrypted media transforms. Use a current Chromium-based browser.", "error");
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast("WebRTC is not available. Calls require localhost or HTTPS and camera/microphone permission.", "error");
+  const groupId = state.chatKind === "group" ? state.chatId : "";
+  const recipients = groupId ? state.groups.find((group) => group.id === groupId)?.members.filter((id) => id !== state.user.id) || [] : [state.chatId];
+  if (!recipients.length || recipients.some((id) => !person(id))) return toast("Choose a valid person or group first.", "error");
+  try {
+    cleanupCall();
+    const rawKey = crypto.getRandomValues(new Uint8Array(32));
+    state.call = { id: crypto.randomUUID(), groupId, type, keyBytes: rawKey, peers: new Map(), pending: new Map() };
+    state.callId = state.call.id;
+    state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: type === "video" });
+    for (const recipient of recipients) await offerPeer(recipient, state.call);
+    showCallModal(`Calling ${groupId ? state.groups.find((group) => group.id === groupId).name : person(recipients[0]).name}…`);
+  } catch (error) {
+    cleanupCall();
+    toast(error.message || "Could not start the encrypted call.", "error");
+  }
+}
+function showCallModal(title) {
+  showModal("🔒 Encrypted call", `<div class="empty-state"><strong>${esc(title)}</strong>Media is encrypted on-device. The signaling server does not receive the call key.</div><div class="call-grid" id="call-media"></div><div class="modal-actions"><button class="button danger" data-action="hangup">End call</button></div>`, { wide: true });
 }
 function startSignalPolling() {
   clearInterval(state.signalTimer);
@@ -470,40 +599,130 @@ function startSignalPolling() {
 }
 async function receiveSignal(item) {
   if (item.type === "hangup") {
-    if (state.callId === item.from) { cleanupCall(); closeModal(); toast("Call ended."); }
+    if (state.call?.id === item.callId) { cleanupCall(); closeModal(); toast("Call ended."); }
+    return;
+  }
+  if (item.type === "leave") {
+    if (state.call?.id === item.callId) {
+      const peer = state.call.peers.get(item.from);
+      if (peer) {
+        peer.pc.close();
+        peer.workers.forEach((worker) => worker.terminate());
+        state.call.peers.delete(item.from);
+      }
+      document.querySelectorAll(`[data-call-peer="${CSS.escape(item.from)}"]`).forEach((node) => node.remove());
+      if (!state.call.peers.size) { cleanupCall(); closeModal(); }
+    }
+    return;
+  }
+  if (item.type === "decline") {
+    if (state.call?.id === item.callId) {
+      const peer = state.call.peers.get(item.from);
+      if (peer) {
+        peer.pc.close();
+        peer.workers.forEach((worker) => worker.terminate());
+        state.call.peers.delete(item.from);
+      }
+      toast(`${person(item.from)?.name || "Someone"} declined the call.`);
+    }
+    return;
+  }
+  if (item.type === "join" && state.call?.id === item.callId && state.call.groupId) {
+    if (state.localStream && !state.call.peers.has(item.from)) await offerPeer(item.from, state.call);
     return;
   }
   if (item.type === "offer") {
-    if (state.peer) cleanupCall();
-    state.callId = item.from;
-    state.callType = item.callType || "audio";
-    showModal(`Incoming ${state.callType} call`, `<div class="empty-state"><strong>${esc(person(item.from)?.name || "Someone")} is calling.</strong>Allow microphone${state.callType === "video" ? " and camera" : ""} access to join.</div><div class="modal-actions"><button class="button danger" data-action="decline-call" data-id="${item.from}">Decline</button><button class="button" data-action="accept-call" data-id="${item.from}">Accept</button></div>`);
-    state.pendingOffer = item.signal;
+    if (state.call && state.call.id !== item.callId) return;
+    if (!state.call) {
+      state.call = { id: item.callId, groupId: item.groupId || "", type: item.callType || "audio", keyBytes: null, peers: new Map(), pending: new Map() };
+      state.call.isJoiner = !!item.groupId;
+      state.call.joinNotified = false;
+      state.callId = item.callId;
+      state.pendingOfferFrom = item.from;
+      state.call.pending.set(item.from, item.signal);
+      showModal(`Incoming encrypted ${state.call.type} call`, `<div class="empty-state"><strong>${esc(person(item.from)?.name || "Someone")} is calling.</strong>Accept only if you recognize the caller. Media is end-to-end encrypted on each device.</div><div class="modal-actions"><button class="button danger" data-action="decline-call" data-id="${item.from}">Decline</button><button class="button" data-action="accept-call" data-id="${item.from}">Accept</button></div>`);
+      return;
+    }
+    state.call.pending.set(item.from, item.signal);
+    if (state.localStream) await answerOffer(item.from, state.call);
     return;
   }
-  if (item.type === "answer" && state.peer && state.callId === item.from) {
-    await state.peer.setRemoteDescription(item.signal);
+  if (!state.call || state.call.id !== item.callId) {
+    if (item.type === "candidate") {
+      state.orphanCandidates ||= new Map();
+      const key = `${item.callId}:${item.from}`;
+      const queued = state.orphanCandidates.get(key) || [];
+      queued.push(item.signal);
+      state.orphanCandidates.set(key, queued);
+    }
+    return;
   }
-  if (item.type === "candidate" && state.peer && state.callId === item.from) {
-    try { await state.peer.addIceCandidate(item.signal); } catch (error) { console.warn("Could not add ICE candidate", error); }
+  const peer = state.call.peers.get(item.from);
+  if (item.type === "answer" && peer) {
+    await peer.pc.setRemoteDescription(item.signal);
+    await flushCandidates(state.call, item.from);
   }
+  if (item.type === "candidate" && peer) {
+    if (peer.pc.remoteDescription) {
+      try { await peer.pc.addIceCandidate(item.signal); } catch (error) { console.warn("Could not add ICE candidate", error); }
+    } else queueCandidate(state.call, item.from, item.signal);
+  } else if (item.type === "candidate") {
+    queueCandidate(state.call, item.from, item.signal);
+  }
+}
+function queueCandidate(call, from, candidate) {
+  const pending = call.pending.get(`candidates:${from}`) || [];
+  pending.push(candidate);
+  call.pending.set(`candidates:${from}`, pending);
+}
+async function flushCandidates(call, from) {
+  const peer = call.peers.get(from);
+  if (!peer?.pc.remoteDescription) return;
+  const candidates = call.pending.get(`candidates:${from}`) || [];
+  for (const candidate of candidates) {
+    try { await peer.pc.addIceCandidate(candidate); } catch (error) { console.warn("Could not add ICE candidate", error); }
+  }
+  call.pending.delete(`candidates:${from}`);
+  const orphanKey = `${call.id}:${from}`;
+  const orphaned = state.orphanCandidates?.get(orphanKey) || [];
+  for (const candidate of orphaned) {
+    try { await peer.pc.addIceCandidate(candidate); } catch (error) { console.warn("Could not add ICE candidate", error); }
+  }
+  state.orphanCandidates?.delete(orphanKey);
+}
+async function answerOffer(from, call) {
+  const peer = setupPeer(from, call, false);
+  const offer = call.pending.get(from);
+  if (!offer) return;
+  await peer.pc.setRemoteDescription(offer);
+  await flushCandidates(call, from);
+  configureMediaTransforms(peer.pc, peer, call);
+  const answer = await peer.pc.createAnswer();
+  await peer.pc.setLocalDescription(answer);
+  await signal(from, "answer", peer.pc.localDescription.toJSON(), call);
+  call.pending.delete(from);
+  if (call.groupId && call.isJoiner && !call.joinNotified) {
+    await signal("", "join", { joined: state.user.id }, call);
+    call.joinNotified = true;
+  }
+  if (modalRoot.querySelector(".modal") && state.pendingOfferFrom === from) showCallModal(`Connected · ${call.groupId ? state.groups.find((group) => group.id === call.groupId)?.name || "group call" : person(from)?.name || "call"}`);
 }
 async function acceptCall(from) {
   try {
-    state.callId = from;
-    state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: state.callType === "video" });
-    state.peer = createPeer(from);
-    state.localStream.getTracks().forEach((track) => state.peer.addTrack(track, state.localStream));
-    await state.peer.setRemoteDescription(state.pendingOffer);
-    const answer = await state.peer.createAnswer();
-    await state.peer.setLocalDescription(answer);
-    await signal(from, "answer", state.peer.localDescription.toJSON(), state.callType);
-    showModal(`${state.callType === "video" ? "Video" : "Audio"} call`, `<div class="empty-state"><strong>Connected with ${esc(person(from)?.name || "your person")}</strong></div><div id="call-media"></div><div class="modal-actions"><button class="button danger" data-action="hangup">End call</button></div>`);
-  } catch (error) { cleanupCall(); toast(error.message || "Could not accept call.", "error"); }
+    if (!state.call) throw new Error("This call is no longer available.");
+    state.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: state.call.type === "video" });
+    await answerOffer(from, state.call);
+  } catch (error) { cleanupCall(); toast(error.message || "Could not accept encrypted call.", "error"); }
 }
 async function hangup() {
-  const target = state.callId;
-  if (target) await signal(target, "hangup", { ended: true }).catch(() => {});
+  const call = state.call;
+  if (call) {
+    if (call.groupId) {
+      await Promise.all([...call.peers.keys()].map((to) => signal(to, "leave", { ended: true }, call).catch(() => {})));
+    } else {
+      await Promise.all([...call.peers.keys()].map((to) => signal(to, "hangup", { ended: true }, call).catch(() => {})));
+    }
+  }
   cleanupCall();
   closeModal();
 }
@@ -515,8 +734,8 @@ function shReply(text) {
   if (/password|reset|forgot|login|log in|code|otp|email/.test(query)) return "On the login screen, choose “Forgot password?” and request a local one-time code. The code is displayed in this demo because no mail service is connected. Sign-in also uses a one-time code.";
   if (/story|highlight/.test(query)) return "Share a Story from Home. It expires after 24 hours. To keep it, open your story and choose “Save to highlight”, or use Add from story on your profile.";
   if (/instant|reel|video/.test(query)) return "Instants are image-first, full-screen vertical posts. Open Instants and choose + Instant. Video uploads aren't enabled in this local build.";
-  if (/message|chat|call|audio|video/.test(query)) return "Open Messages and choose a person to chat. Messages refresh every couple of seconds. Use the phone or video icon to start a browser WebRTC call; both browsers need microphone/camera permission and a direct network path.";
-  if (/profile|account|name|bio|avatar/.test(query)) return "Open My profile and choose Edit profile to change your name, bio, location, or profile picture.";
+  if (/message|chat|call|audio|video/.test(query)) return "Open Messages to chat or create a group (up to six people). Phone/video buttons start browser calls with AES-GCM encoded-media encryption on supported browsers. Allow microphone/camera permission; a direct network path may be required.";
+  if (/profile|account|name|bio|avatar/.test(query)) return "Open My profile and choose Edit profile to change your name, bio, or location. Click your avatar to open Avatar Studio and upload, crop, zoom, and rotate a profile image.";
   if (/like|comment|share|repost/.test(query)) return "Every feed post has Like, Comment, Repost, and Share actions. Likes and reposts toggle; comments and counts are stored locally.";
   if (/help|what can you do|who are you/.test(query)) return "I’m SH (Strad Helper), a small rule-based helper running in this browser. I can answer common La Chat how-to questions, but I’m not a general AI model and can’t browse, access private information, or perform actions for you.";
   return "I’m a lightweight local helper, so I may not know that one yet. Try asking about posts, stories, themes, password reset, messages, or your profile.";
@@ -554,6 +773,12 @@ document.addEventListener("click", async (event) => {
     if (action === "forgot") authScreen("forgot");
     if (action === "back-login") authScreen("login");
     if (action === "navigate") navigate(control.dataset.page);
+    if (action === "avatar-studio") avatarStudioModal();
+    if (action === "avatar-rotate") {
+      state.avatarStudio.angle = (state.avatarStudio.angle + Number(control.dataset.angle)) % 360;
+      drawAvatarStudio();
+    }
+    if (action === "create-group") createGroupModal();
     if (action === "new-post") newPostModal();
     if (action === "add-story") storyModal();
     if (action === "add-instant") instantModal();
@@ -574,8 +799,9 @@ document.addEventListener("click", async (event) => {
       toast(result.isFriend ? `You and ${friendName} are friends now.` : `${friendName} was removed from your friends.`, "success");
     }
     if (action === "open-chat") { state.page = "messages"; renderApp(); }
-    if (action === "message-user") { state.chatId = control.dataset.id; closeModal(); state.page = "messages"; renderApp(); }
-    if (action === "select-chat") { state.chatId = control.dataset.id; renderApp(); }
+    if (action === "message-user") { state.chatId = control.dataset.id; state.chatKind = "user"; closeModal(); state.page = "messages"; renderApp(); }
+    if (action === "select-chat") { state.chatId = control.dataset.id; state.chatKind = "user"; renderApp(); }
+    if (action === "select-group") { state.chatId = control.dataset.id; state.chatKind = "group"; renderApp(); }
     if (action === "view-story") viewStory(control.dataset.id);
     if (action === "add-highlight") addHighlightModal();
     if (action === "highlight-story") addHighlightModal(control.dataset.id);
@@ -611,8 +837,8 @@ document.addEventListener("click", async (event) => {
       toast("Your colors are saved.", "success");
     }
     if (action === "call") await startCall(control.dataset.type);
-    if (action === "accept-call") await acceptCall(control.dataset.id);
-    if (action === "decline-call") { await signal(control.dataset.id, "hangup", { declined: true }); cleanupCall(); closeModal(); }
+    if (action === "accept-call") await acceptCall(state.pendingOfferFrom);
+    if (action === "decline-call") { if (state.call) { await signal(control.dataset.id, "decline", { declined: true }, state.call); cleanupCall(); closeModal(); } }
     if (action === "hangup") await hangup();
   } catch (error) {
     toast(error.message || "That action could not be completed.", "error");
@@ -620,7 +846,14 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("change", (event) => {
-  if (event.target.matches('input[type="file"]')) fileInputChange(event.target);
+  if (event.target.matches('input[type="file"]') && event.target.name === "studioImage") {
+    imageFromInput(event.target.files?.[0], (data) => {
+      const image = new Image();
+      image.onload = () => { state.avatarStudio.image = image; state.avatarStudio.x = 0; state.avatarStudio.y = 0; drawAvatarStudio(); };
+      image.onerror = () => toast("That image could not be opened.", "error");
+      image.src = data;
+    });
+  } else if (event.target.matches('input[type="file"]')) fileInputChange(event.target);
 });
 
 document.addEventListener("input", (event) => {
@@ -628,7 +861,28 @@ document.addEventListener("input", (event) => {
     const suggestions = document.querySelector("#suggestions");
     if (suggestions) suggestions.innerHTML = suggestionsHTML(event.target.value);
   }
+  if (event.target.id === "avatar-zoom") {
+    state.avatarStudio.zoom = Number(event.target.value);
+    drawAvatarStudio();
+  }
 });
+
+document.addEventListener("pointerdown", (event) => {
+  if (event.target.id !== "avatar-canvas") return;
+  event.target.setPointerCapture(event.pointerId);
+  state.avatarStudio.drag = { x: event.clientX, y: event.clientY };
+});
+document.addEventListener("pointermove", (event) => {
+  const canvas = document.querySelector("#avatar-canvas");
+  if (!canvas || !state.avatarStudio.drag) return;
+  const rect = canvas.getBoundingClientRect();
+  const scale = canvas.width / rect.width;
+  state.avatarStudio.x += (event.clientX - state.avatarStudio.drag.x) * scale;
+  state.avatarStudio.y += (event.clientY - state.avatarStudio.drag.y) * scale;
+  state.avatarStudio.drag = { x: event.clientX, y: event.clientY };
+  drawAvatarStudio();
+});
+document.addEventListener("pointerup", () => { state.avatarStudio.drag = null; });
 
 document.addEventListener("submit", async (event) => {
   const form = event.target;
@@ -701,6 +955,15 @@ document.addEventListener("submit", async (event) => {
       closeModal();
       renderApp();
       toast("Profile updated.", "success");
+    } else if (form.dataset.form === "avatar-studio") {
+      const canvas = document.querySelector("#avatar-canvas");
+      if (!canvas) throw new Error("Avatar preview is not available.");
+      const avatarData = canvas.toDataURL("image/jpeg", 0.9);
+      state.user = await request("/api/me", { method: "PATCH", body: JSON.stringify({ avatar: avatarData }) });
+      state.users = state.users.map((user) => user.id === state.user.id ? state.user : user);
+      closeModal();
+      renderApp();
+      toast("Your avatar has been saved across your profile.", "success");
     } else if (form.dataset.form === "delete-account") {
       await postJSON("/api/account/delete", { password: values.password, confirmation: values.confirmation });
       await logout(false);
@@ -716,9 +979,21 @@ document.addEventListener("submit", async (event) => {
       state.posts = state.posts.map((entry) => entry.id === post.id ? post : entry);
       renderApp();
     } else if (form.dataset.form === "message") {
-      await postJSON("/api/messages", { to: state.chatId, text: values.text });
+      await postJSON("/api/messages", state.chatKind === "group"
+        ? { groupId: state.chatId, text: values.text }
+        : { to: state.chatId, text: values.text });
       form.reset();
       await loadMessages();
+    } else if (form.dataset.form === "create-group") {
+      const memberIds = data.getAll("members");
+      const group = await postJSON("/api/groups", { name: values.name, members: memberIds });
+      state.groups = await request("/api/groups");
+      state.chatKind = "group";
+      state.chatId = group.id;
+      closeModal();
+      state.page = "messages";
+      renderApp();
+      toast("Group chat created.", "success");
     } else if (form.dataset.form === "assistant") {
       const text = String(values.text || "").trim();
       if (!text) return;

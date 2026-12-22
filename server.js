@@ -20,7 +20,7 @@ const MIME = {
 const codes = new Map();
 const sessions = new Map();
 const callSignals = new Map();
-let store = { users: [], posts: [], stories: [], instants: [], messages: [] };
+let store = { users: [], posts: [], stories: [], instants: [], messages: [], groups: [] };
 let writeQueue = Promise.resolve();
 
 async function loadStore() {
@@ -28,6 +28,7 @@ async function loadStore() {
   try {
     const saved = JSON.parse(await fs.readFile(STORE, "utf8"));
     store = { ...store, ...saved };
+    store.groups ||= [];
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
     await persist();
@@ -257,6 +258,10 @@ async function handleApi(req, res, url) {
     const email = user.email;
 
     store.users = store.users.filter((entry) => entry.id !== userId);
+    const deletedGroups = new Set((store.groups || []).filter((group) => group.ownerId === userId).map((group) => group.id));
+    store.groups = (store.groups || []).filter((group) => group.ownerId !== userId).map((group) => ({
+      ...group, members: group.members.filter((memberId) => memberId !== userId),
+    }));
     for (const other of store.users) {
       other.friends = (other.friends || []).filter((friendId) => friendId !== userId);
       other.following = (other.following || []).filter((followedId) => followedId !== userId);
@@ -273,7 +278,8 @@ async function handleApi(req, res, url) {
       instant.likes = (instant.likes || []).filter((likerId) => likerId !== userId);
       instant.comments = (instant.comments || []).filter((comment) => comment.userId !== userId);
     }
-    store.messages = store.messages.filter((message) => message.from !== userId && message.to !== userId);
+    store.messages = store.messages.filter((message) =>
+      message.from !== userId && message.to !== userId && !deletedGroups.has(message.groupId));
 
     for (const [session, ownerId] of sessions) {
       if (ownerId === userId) sessions.delete(session);
@@ -399,17 +405,48 @@ async function handleApi(req, res, url) {
     return json(res, 200, instant);
   }
 
+  if (route === "/api/groups" && req.method === "GET") {
+    return json(res, 200, store.groups.filter((group) => group.members.includes(user.id)));
+  }
+  if (route === "/api/groups" && req.method === "POST") {
+    const data = await body(req);
+    const name = string(data.name, 50);
+    const memberIds = [...new Set(Array.isArray(data.members) ? data.members.filter((memberId) => typeof memberId === "string") : [])]
+      .filter((memberId) => memberId !== user.id);
+    if (name.length < 2) return fail(res, 400, "Group name must be at least 2 characters.");
+    if (memberIds.length < 1) return fail(res, 400, "Choose at least one other person for a group.");
+    if (memberIds.length > 5) return fail(res, 400, "Groups support up to six people, including you.");
+    if (memberIds.some((memberId) => !store.users.some((entry) => entry.id === memberId))) return fail(res, 400, "One or more selected people are unavailable.");
+    const group = { id: id(), name, ownerId: user.id, members: [user.id, ...memberIds], createdAt: Date.now() };
+    store.groups.push(group);
+    await persist();
+    return json(res, 201, group);
+  }
   if (route === "/api/messages" && req.method === "GET") {
     const other = url.searchParams.get("with");
+    const groupId = url.searchParams.get("groupId");
+    if (groupId) {
+      const group = store.groups.find((entry) => entry.id === groupId && entry.members.includes(user.id));
+      if (!group) return fail(res, 404, "Group conversation not found.");
+      return json(res, 200, sorted(store.messages.filter((entry) => entry.groupId === groupId)));
+    }
     return json(res, 200, sorted(store.messages.filter((entry) => entry.from === user.id || entry.to === user.id)
       .filter((entry) => !other || entry.from === other || entry.to === other)));
   }
   if (route === "/api/messages" && req.method === "POST") {
     const data = await body(req);
-    const to = store.users.find((entry) => entry.id === data.to);
     const text = string(data.text, 1000);
-    if (!to || to.id === user.id || !text) return fail(res, 400, "Choose another user and write a message.");
-    const message = { id: id(), from: user.id, to: to.id, text, createdAt: Date.now() };
+    if (!text) return fail(res, 400, "Write a message.");
+    let message;
+    if (data.groupId) {
+      const group = store.groups.find((entry) => entry.id === data.groupId && entry.members.includes(user.id));
+      if (!group) return fail(res, 404, "Group conversation not found.");
+      message = { id: id(), from: user.id, groupId: group.id, text, createdAt: Date.now() };
+    } else {
+      const to = store.users.find((entry) => entry.id === data.to);
+      if (!to || to.id === user.id) return fail(res, 400, "Choose another user to message.");
+      message = { id: id(), from: user.id, to: to.id, text, createdAt: Date.now() };
+    }
     store.messages.push(message);
     await persist();
     return json(res, 201, message);
@@ -417,12 +454,28 @@ async function handleApi(req, res, url) {
 
   if (route === "/api/calls/signal" && req.method === "POST") {
     const data = await body(req);
-    if (!store.users.some((entry) => entry.id === data.to) || !data.signal || !["offer", "answer", "candidate", "hangup"].includes(data.type)) {
+    if (!data.signal || !["offer", "answer", "candidate", "hangup", "join", "leave", "decline"].includes(data.type)) {
       return fail(res, 400, "Invalid call signal.");
     }
-    const queue = callSignals.get(data.to) || [];
-    queue.push({ id: id(), from: user.id, type: data.type, signal: data.signal, callType: data.callType, createdAt: Date.now() });
-    callSignals.set(data.to, queue.slice(-50));
+    const callId = string(data.callId, 80);
+    if (!callId) return fail(res, 400, "Call ID is required.");
+    const targets = data.groupId
+      ? (() => {
+        const group = store.groups.find((entry) => entry.id === data.groupId && entry.members.includes(user.id));
+        if (!group) return null;
+        if (data.to) return group.members.includes(data.to) && data.to !== user.id ? [data.to] : null;
+        return group.members.filter((memberId) => memberId !== user.id);
+      })()
+      : (store.users.some((entry) => entry.id === data.to && entry.id !== user.id) ? [data.to] : null);
+    if (!targets) return fail(res, 404, "Call recipient or group not found.");
+    for (const target of targets) {
+      const queue = callSignals.get(target) || [];
+      queue.push({
+        id: id(), from: user.id, type: data.type, signal: data.signal, callType: data.callType,
+        callId, groupId: data.groupId || "", to: target, createdAt: Date.now(),
+      });
+      callSignals.set(target, queue.slice(-100));
+    }
     return json(res, 202, { ok: true });
   }
   if (route === "/api/calls/signals" && req.method === "GET") {
