@@ -150,12 +150,17 @@ function header(pageTitle, subtitle) {
 function shell(pageTitle, subtitle, content) {
   return `<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-icon">la</div><div class="brand-name">La Chat<span class="brand-tag">Your people, your place</span></div></div>
     <nav class="nav-list" aria-label="Main navigation">
-      ${[["home", "⌂", "Home"], ["instants", "▣", "Instants"], ["messages", "✉", "Messages"], ["profile", "◉", "My profile"]].map(([id, icon, label]) => `<button class="nav-item ${state.page === id ? "active" : ""}" data-action="navigate" data-page="${id}"><span class="nav-icon">${icon}</span>${label}</button>`).join("")}
+      ${[["home", "⌂", "Home"], ["instants", "▣", "Instants"], ["messages", "✉", "Messages"], ["friends", "♧", "Friends"], ["profile", "◉", "My profile"]].map(([id, icon, label]) => `<button class="nav-item ${state.page === id ? "active" : ""}" data-action="navigate" data-page="${id}"><span class="nav-icon">${icon}</span>${label}</button>`).join("")}
     </nav><div class="sidebar-spacer"></div><div class="side-note"><strong>Made for your circle.</strong>Share a moment, start a conversation, and make this space yours.</div>
     <div class="sidebar-user" data-action="navigate" data-page="profile">${avatar(state.user)}<div><div class="user-name">${esc(state.user.name)}</div><div class="user-handle">${esc(state.user.email)}</div></div><span class="more">···</span></div>
   </aside><main class="main">${header(pageTitle, subtitle)}<div class="content-column">${content}</div></main>
-  <aside class="rightbar"><section class="right-section"><div class="right-heading">Your little world <span class="online-dot"></span></div><div class="figure-card" id="mascot-card"><div class="figure-glow"></div><div class="figure" id="mascot"><div class="figure-head"></div><div class="figure-body"></div></div><div class="figure-label">Moss says hello</div></div></section>
-    <section class="right-section"><div class="right-heading">People to know <button class="muted-link" data-action="refresh">Refresh</button></div><div id="suggestions">${suggestionsHTML()}</div></section>
+  <aside class="rightbar"><section class="right-section"><div class="right-heading">Your profile hub <span class="online-dot"></span></div>
+    <div class="profile-hub" id="mascot-card"><div class="hub-orbit orbit-a"></div><div class="hub-orbit orbit-b"></div><div class="figure-glow"></div><div class="mascot-stage"><div class="figure" id="mascot"><div class="figure-head"><span class="figure-blush blush-left"></span><span class="figure-blush blush-right"></span></div><div class="figure-body"><span class="figure-badge">✦</span></div></div></div>
+      <div class="hub-greeting">YOUR LITTLE WORLD</div><div class="hub-name">${esc(state.user.name)}</div><div class="hub-caption">Moss is happy you're here.</div>
+      <div class="hub-stats"><div><strong>${state.posts.filter((post) => post.userId === state.user.id).length}</strong><span>posts</span></div><div><strong>${(state.user.friends || []).length}</strong><span>friends</span></div><div><strong>${state.stories.filter((story) => story.userId === state.user.id).length}</strong><span>stories</span></div></div>
+      <div class="hub-actions"><button class="button secondary" data-action="navigate" data-page="profile">Edit profile</button><button class="button" data-action="navigate" data-page="friends">＋ Add friends</button></div>
+    </div></section>
+    <section class="right-section"><div class="right-heading">People to know <button class="muted-link" data-action="navigate" data-page="friends">See all →</button></div><div id="suggestions">${suggestionsHTML()}</div></section>
     <div class="footer-note">La Chat runs on this device. Your data stays in its local store.<br>Be kind. Keep it cozy. ✳</div>
   </aside></div><button class="assistant-fab" data-action="assistant-toggle" title="Chat with SH">SH</button>${state.assistantOpen ? assistantPanel() : ""}`;
 }
@@ -163,7 +168,10 @@ function suggestionsHTML(query = "") {
   const normalized = query.toLowerCase();
   const people = state.users.filter((user) => user.id !== state.user.id && (!normalized || user.name.toLowerCase().includes(normalized) || user.email.toLowerCase().includes(normalized))).slice(0, 6);
   if (!people.length) return `<div class="empty-state" style="padding:12px 0">No other people yet. Invite someone to sign up on this server.</div>`;
-  return people.map((user) => `<div class="suggestion">${avatar(user)}<div class="suggestion-info"><div class="suggestion-name">${esc(user.name)}</div><div class="suggestion-handle">${esc(user.email)}</div></div><button class="mini-button" data-action="view-profile" data-id="${user.id}">View</button></div>`).join("");
+  return people.map((user) => {
+    const isFriend = (state.user.friends || []).includes(user.id);
+    return `<div class="suggestion">${avatar(user)}<div class="suggestion-info"><div class="suggestion-name">${esc(user.name)}</div><div class="suggestion-handle">${esc(user.email)}</div></div><button class="mini-button ${isFriend ? "is-friend" : ""}" data-action="toggle-friend" data-id="${user.id}">${isFriend ? "✓ Friend" : "+ Add"}</button></div>`;
+  }).join("");
 }
 function storyStrip() {
   const items = state.stories;
@@ -219,6 +227,17 @@ function instantContent() {
       return `<article class="instant-card"><img src="${instant.image}" alt="Instant by ${esc(owner.name)}"><div class="instant-overlay"><div class="instant-user">${avatar(owner)} ${esc(owner.name)}</div><div class="instant-caption">${esc(instant.caption)}</div></div><button class="instant-like ${instant.likes.includes(state.user.id) ? "liked" : ""}" data-action="instant-like" data-id="${instant.id}">♥ <span>${instant.likes.length}</span></button></article>`;
     }).join("") : `<div class="card empty-state"><strong>No Instants yet.</strong>Share a portrait-oriented image for your circle.</div>`}</section>`;
 }
+function friendsContent() {
+  const friends = (state.user.friends || []).map((id) => person(id)).filter(Boolean);
+  const people = state.users.filter((user) => user.id !== state.user.id);
+  return `<section class="friends-intro card"><div><div class="section-title">Make your circle a little bigger.</div><div class="page-subheading">Add people on this La Chat server to your friends. Friendship is mutual.</div></div><div class="friends-count"><strong>${friends.length}</strong><span>friends</span></div></section>
+    ${friends.length ? `<div class="section-title-row" style="margin-top:22px"><div class="section-title">Your friends</div></div><section class="people-grid">${friends.map((user) => `<article class="person-card card">${avatar(user, "person-avatar")}<div class="person-name">${esc(user.name)}</div><div class="person-handle">${esc(user.email)}</div><div class="person-actions"><button class="button secondary" data-action="view-profile" data-id="${user.id}">Profile</button><button class="button" data-action="message-user" data-id="${user.id}">Message</button></div></article>`).join("")}</section>` : `<div class="card empty-state" style="margin-top:16px"><strong>Your circle is waiting.</strong>Add someone below to make them your first friend.</div>`}
+    <div class="section-title-row" style="margin-top:24px"><div class="section-title">Discover people</div><button class="muted-link" data-action="refresh">Refresh</button></div>
+    ${people.length ? `<section class="people-grid">${people.map((user) => {
+      const isFriend = (state.user.friends || []).includes(user.id);
+      return `<article class="person-card card">${avatar(user, "person-avatar")}<div class="person-name">${esc(user.name)}</div><div class="person-handle">${esc(user.email)}</div><div class="person-actions"><button class="button secondary" data-action="view-profile" data-id="${user.id}">Profile</button><button class="button ${isFriend ? "secondary" : ""}" data-action="toggle-friend" data-id="${user.id}">${isFriend ? "✓ Friends" : "+ Add friend"}</button></div></article>`;
+    }).join("")}</section>` : `<div class="card empty-state"><strong>It’s just you for now.</strong>Another person can join by creating an account on this server.</div>`}`;
+}
 function messagesPage() {
   const others = state.users.filter((user) => user.id !== state.user.id);
   if (!state.chatId && others.length) state.chatId = others[0].id;
@@ -243,6 +262,7 @@ function renderApp() {
   if (state.page === "profile") { pageTitle = "Your profile"; subtitle = "Make it feel like you."; content = profileContent(); }
   if (state.page === "instants") { pageTitle = "Instants"; subtitle = "The little things, in full view."; content = instantContent(); }
   if (state.page === "messages") { pageTitle = "Messages"; subtitle = "Just between your people."; content = messagesPage(); }
+  if (state.page === "friends") { pageTitle = "Your friends"; subtitle = "A little circle, made by you."; content = friendsContent(); }
   app.innerHTML = shell(pageTitle, subtitle, content);
   if (state.page === "home" && location.hash.startsWith("#post-")) {
     const target = location.hash.slice(1);
@@ -331,7 +351,7 @@ function viewProfile(userId) {
     <div class="profile-bio">${esc(user.bio || "No bio yet.")}${user.location ? `<br>⌖ ${esc(user.location)}` : ""}</div>
     <div class="profile-stats"><span><strong>${posts.length}</strong> posts</span><span><strong>${user.highlights?.length || 0}</strong> highlights</span></div>
     <div class="highlight-row">${(user.highlights || []).map((highlight) => `<div class="highlight"><div class="highlight-circle">✦</div>${esc(highlight.name)}</div>`).join("")}</div>
-    ${userId !== state.user.id ? `<div class="modal-actions"><button class="button secondary" data-action="message-user" data-id="${user.id}">✉ Message</button><button class="button" data-action="close-modal">Done</button></div>` : ""}`);
+    ${userId !== state.user.id ? `<div class="modal-actions">${(state.user.friends || []).includes(user.id) ? `<button class="button secondary" data-action="toggle-friend" data-id="${user.id}">✓ Friends · remove</button>` : `<button class="button secondary" data-action="toggle-friend" data-id="${user.id}">＋ Add friend</button>`}<button class="button secondary" data-action="message-user" data-id="${user.id}">✉ Message</button><button class="button" data-action="close-modal">Done</button></div>` : ""}`);
 }
 function viewStory(userId) {
   const stories = state.stories.filter((story) => story.userId === userId);
@@ -533,6 +553,15 @@ document.addEventListener("click", async (event) => {
     if (action === "logout") await logout();
     if (action === "refresh") { await refreshData(); renderApp(); toast("Everything is up to date.", "success"); }
     if (action === "view-profile") viewProfile(control.dataset.id);
+    if (action === "toggle-friend") {
+      const result = await postJSON(`/api/friends/${control.dataset.id}`, {});
+      state.user.friends = result.friends;
+      state.users = await request("/api/users");
+      const friendName = person(control.dataset.id)?.name || "Your person";
+      if (modalRoot.querySelector(".modal")) viewProfile(control.dataset.id);
+      else renderApp();
+      toast(result.isFriend ? `You and ${friendName} are friends now.` : `${friendName} was removed from your friends.`, "success");
+    }
     if (action === "open-chat") { state.page = "messages"; renderApp(); }
     if (action === "message-user") { state.chatId = control.dataset.id; closeModal(); state.page = "messages"; renderApp(); }
     if (action === "select-chat") { state.chatId = control.dataset.id; renderApp(); }

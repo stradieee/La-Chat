@@ -34,6 +34,7 @@ Set `PORT` to use another port, for example `PORT=8080 npm start`.
 
 - Sign-up, password login, log-out, password reset, and login verification codes. Codes are mixed-case-safe six-character alphanumeric strings, expire after five minutes, and allow at most five attempts.
 - Profile editing, local image avatars, four themes (Dark, Light, Bubble, Slick), and saved accent colors.
+- Mutual friends with add/remove controls, a dedicated Friends page, and a rounded right-side profile hub with an animated 3D mascot.
 - Newest-first text/image feed with likes, comments, reposts, and share links; 24-hour stories with named profile highlights; image-based full-screen Instants.
 - Local chat between accounts on this server (the browser refreshes messages every 2.5 seconds).
 - Audio/video call setup with native WebRTC and an HTTP polling signalling mailbox. Calls need microphone/camera permission. There is no STUN/TURN relay; browsers need a direct network path to each other. Camera/microphone access works on `localhost` or a secure HTTPS origin.

@@ -49,7 +49,7 @@ function id() {
 
 function cleanUser(user) {
   const { passwordHash, ...safe } = user;
-  return safe;
+  return { ...safe, friends: Array.isArray(safe.friends) ? safe.friends : [] };
 }
 
 function json(res, status, value) {
@@ -192,7 +192,7 @@ async function handleApi(req, res, url) {
     const user = {
       id: id(), name, email, passwordHash: await hashPassword(password),
       bio: "", location: "", avatar: "", createdAt: Date.now(), theme: "dark",
-      colors: { green: "#55e5a1", red: "#ff5b67" }, following: [], highlights: [],
+      colors: { green: "#55e5a1", red: "#ff5b67" }, following: [], friends: [], highlights: [],
     };
     store.users.push(user);
     await persist();
@@ -269,6 +269,23 @@ async function handleApi(req, res, url) {
 
   if (req.method === "GET" && route === "/api/users") {
     return json(res, 200, store.users.map(cleanUser).sort((a, b) => a.name.localeCompare(b.name)));
+  }
+  const friendAction = route.match(/^\/api\/friends\/([^/]+)$/);
+  if (friendAction && req.method === "POST") {
+    const other = store.users.find((entry) => entry.id === friendAction[1]);
+    if (!other || other.id === user.id) return fail(res, 404, "That person is not available.");
+    user.friends = Array.isArray(user.friends) ? user.friends : [];
+    other.friends = Array.isArray(other.friends) ? other.friends : [];
+    const isFriend = user.friends.includes(other.id);
+    if (isFriend) {
+      user.friends = user.friends.filter((friendId) => friendId !== other.id);
+      other.friends = other.friends.filter((friendId) => friendId !== user.id);
+    } else {
+      user.friends.push(other.id);
+      other.friends.push(user.id);
+    }
+    await persist();
+    return json(res, 200, { friends: user.friends, isFriend: !isFriend });
   }
 
   if (route === "/api/posts" && req.method === "GET") return json(res, 200, sorted(store.posts));
