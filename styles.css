@@ -288,6 +288,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .person-handle { max-width: 100%; margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .person-actions { display: flex; justify-content: center; gap: 7px; width: 100%; margin-top: 13px; }
 .person-actions .button { min-height: 33px; padding: 0 9px; font-size: 9px; }
+.delete-account-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 24px; padding: 16px; border: 1px solid color-mix(in srgb, var(--red) 35%, var(--line)); border-radius: 20px; background: color-mix(in srgb, var(--red) 5%, var(--surface)); }
+.delete-account-card strong, .delete-account-card span { display: block; }
+.delete-account-card strong { font-size: 12px; }
+.delete-account-card span { max-width: 390px; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.delete-account-card .button { flex: 0 0 auto; }
+.delete-warning { padding: 13px; border: 1px solid color-mix(in srgb, var(--red) 34%, var(--line)); border-radius: 15px; background: color-mix(in srgb, var(--red) 7%, var(--surface)); color: var(--text); font-size: 11px; line-height: 1.6; }
 @keyframes hub-orbit { to { rotate: 360deg; } }
 @keyframes mascot-float { 0%, 100% { transform: translateY(3px) rotateY(-7deg) rotateZ(-2deg); } 50% { transform: translateY(-7px) rotateY(8deg) rotateZ(2deg); } }
 @keyframes mascot-shadow { 0%, 100% { transform: scale(.9); opacity: .7; } 50% { transform: scale(1.1); opacity: .35; } }

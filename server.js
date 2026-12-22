@@ -249,6 +249,45 @@ async function handleApi(req, res, url) {
   const user = auth(req, res);
   if (!user) return;
 
+  if (req.method === "POST" && route === "/api/account/delete") {
+    const data = await body(req);
+    if (data.confirmation !== "DELETE") return fail(res, 400, "Type DELETE to confirm permanent account removal.");
+    if (!(await checkPassword(String(data.password || ""), user.passwordHash))) return fail(res, 401, "Password is incorrect.");
+    const userId = user.id;
+    const email = user.email;
+
+    store.users = store.users.filter((entry) => entry.id !== userId);
+    for (const other of store.users) {
+      other.friends = (other.friends || []).filter((friendId) => friendId !== userId);
+      other.following = (other.following || []).filter((followedId) => followedId !== userId);
+    }
+    store.posts = store.posts.filter((post) => post.userId !== userId);
+    for (const post of store.posts) {
+      post.likes = (post.likes || []).filter((likerId) => likerId !== userId);
+      post.reposts = (post.reposts || []).filter((reposterId) => reposterId !== userId);
+      post.comments = (post.comments || []).filter((comment) => comment.userId !== userId);
+    }
+    store.stories = store.stories.filter((story) => story.userId !== userId);
+    store.instants = store.instants.filter((instant) => instant.userId !== userId);
+    for (const instant of store.instants) {
+      instant.likes = (instant.likes || []).filter((likerId) => likerId !== userId);
+      instant.comments = (instant.comments || []).filter((comment) => comment.userId !== userId);
+    }
+    store.messages = store.messages.filter((message) => message.from !== userId && message.to !== userId);
+
+    for (const [session, ownerId] of sessions) {
+      if (ownerId === userId) sessions.delete(session);
+    }
+    codes.delete(`login:${email}`);
+    codes.delete(`reset:${email}`);
+    for (const [recipientId, signals] of callSignals) {
+      if (recipientId === userId) callSignals.delete(recipientId);
+      else callSignals.set(recipientId, signals.filter((signal) => signal.from !== userId));
+    }
+    await persist();
+    return json(res, 200, { deleted: true });
+  }
+
   if (req.method === "GET" && route === "/api/me") return json(res, 200, cleanUser(user));
   if (req.method === "PATCH" && route === "/api/me") {
     const data = await body(req);

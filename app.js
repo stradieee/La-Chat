@@ -217,7 +217,8 @@ function profileContent() {
     <div class="highlight-row">${(user.highlights || []).map((highlight) => `<div class="highlight"><div class="highlight-circle">✦</div>${esc(highlight.name)}</div>`).join("") || `<span class="post-time">Save a story here to keep it on your profile.</span>`}</div>
     <div class="section-title-row"><div class="section-title">Your posts</div><button class="muted-link" data-action="settings">Themes &amp; colors</button></div></section>
     <section class="feed" style="margin-top:15px">${ownPosts.length ? ownPosts.sort((a, b) => b.createdAt - a.createdAt).map(postCard).join("") : `<div class="card empty-state">Your posts will appear here.</div>`}</section>
-    <div style="margin-top:18px"><button class="button secondary" data-action="settings">⚙ Preferences</button> <button class="button secondary" data-action="logout">Log out</button></div>`;
+    <div style="margin-top:18px"><button class="button secondary" data-action="settings">⚙ Preferences</button> <button class="button secondary" data-action="logout">Log out</button></div>
+    <section class="delete-account-card"><div><strong>Delete account</strong><span>Permanently remove your profile and account data from this server.</span></div><button class="button danger" data-action="delete-account">Delete account</button></section>`;
 }
 function instantContent() {
   const instants = [...state.instants].sort((a, b) => b.createdAt - a.createdAt);
@@ -335,6 +336,15 @@ function editProfileModal() {
     <label><span class="field-label">Location</span><input class="field" name="location" maxlength="60" value="${esc(state.user.location || "")}" placeholder="City, country"></label>
     <label class="file-picker">◉ &nbsp; Change profile picture <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" name="avatarFile"></label><img class="preview-image hidden" alt="Avatar preview"><input type="hidden" name="avatarData">
     <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Cancel</button><button class="button">Save changes</button></div></form>`);
+}
+function deleteAccountModal() {
+  showModal("Permanently delete your account", `<form class="form-stack" data-form="delete-account">
+    <div class="delete-warning">This permanently removes your account, posts, stories, Instants, messages, comments, likes, friend links, and active sessions. This cannot be undone.</div>
+    <label><span class="field-label">Your current password</span><input class="field" type="password" name="password" autocomplete="current-password" required></label>
+    <label><span class="field-label">Type DELETE to confirm</span><input class="field" name="confirmation" autocomplete="off" required></label>
+    <div class="auth-error" role="status"></div>
+    <div class="modal-actions"><button type="button" class="button secondary" data-action="close-modal">Keep my account</button><button class="button danger">Delete permanently</button></div>
+  </form>`);
 }
 function settingsModal() {
   const chosen = state.user.theme || "dark";
@@ -548,6 +558,7 @@ document.addEventListener("click", async (event) => {
     if (action === "add-story") storyModal();
     if (action === "add-instant") instantModal();
     if (action === "edit-profile") editProfileModal();
+    if (action === "delete-account") deleteAccountModal();
     if (action === "settings") settingsModal();
     if (action === "close-modal") closeModal();
     if (action === "logout") await logout();
@@ -690,6 +701,10 @@ document.addEventListener("submit", async (event) => {
       closeModal();
       renderApp();
       toast("Profile updated.", "success");
+    } else if (form.dataset.form === "delete-account") {
+      await postJSON("/api/account/delete", { password: values.password, confirmation: values.confirmation });
+      await logout(false);
+      toast("Your account and associated data have been permanently removed.", "success");
     } else if (form.dataset.form === "highlight") {
       await postJSON("/api/highlights", { name: values.name, storyId: values.storyId });
       await refreshData();
